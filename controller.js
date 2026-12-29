@@ -480,7 +480,7 @@ function create(platform) {
     }
     endGesture();render()
   }
-  return {u,down,drag,scrollLog,receive(v){
+  return {u,render,down,drag,scrollLog,receive(v){
       if(v.code!==u.code)return
       if(v.left && u.mode!=='cloud'){
         u.code='';platform.save('code','');platform.save('pausedRoom','')

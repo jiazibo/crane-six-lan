@@ -17,7 +17,7 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
     return a
   }
   const base='cards.example'
-  for(const url of ['/','/game.js','/healthz','/court.png','/lake.jpg']){
+  for(const url of ['/','/game.js','/healthz','/capture.js','/court.png','/lake.jpg']){
     let content
     server.emit('request',{url,method:'GET'},{setHeader(){},writeHead(n){assert.equal(n,200)},end(v){content=v}})
     assert(!Buffer.from(content).includes(password))
@@ -58,6 +58,16 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
   players[3].c.terminate()
   const back=await player(4)
   assert.deepEqual((await back.send('join',access)).game.hand,hands[3])
+  // Exercise the actual binary WebSocket message path with synthetic audio.
+  back.c.send(JSON.stringify({action:'voice',code,listen:true}))
+  await back.send('sync',access)
+  host.c.send(JSON.stringify({action:'voice',code,mic:true}))
+  const received=once(back.c,'message')
+  const packet=require('./voice').encode(new Float32Array(512).fill(0.125),code)
+  host.c.send(packet)
+  const [audio,binary]=await received
+  assert(binary)
+  assert.deepEqual(audio,Buffer.from(packet))
   const playing=await host.send('sync',access)
   const lobby=await host.send('endRound',{...access,rev:playing.rev})
   assert.equal(lobby.state,'waiting')

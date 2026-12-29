@@ -52,6 +52,8 @@ function paint(ui,ctx,H,image,W=390) {
   }
   const card=require('./deck')(ctx,rect,text,ui.court)
   const v=ui.v,g=v&&v.game,me=v?v.me:0
+  const chat=!!ui.talking && ui.mode==='cloud'
+  const speaking=i=>chat && ui.talking.has(i)
   function name(i) {return i===me?'我':(v&&v.seated[i]?((v.names&&v.names[i])||'玩家'+(i+1)):names[i])}
   function backdrop(home) {
     rect(0,0,W,H,0,gradient(0,H,'#06312c','#041e1d'))
@@ -110,7 +112,7 @@ function paint(ui,ctx,H,image,W=390) {
       text(teams[t]+(me%2===t?' · 我方':' · 对手'),x,y-106,18,tones[t],700)
       for(let j=0;j<3;j++){
         const i=2*j+t,top=y-75+j*62
-        rect(x-87,top,174,51,10,i===me?'#24584b':'#103f39',i===me?gold:'#adcdb54f')
+        rect(x-87,top,174,51,10,i===me?'#24584b':'#103f39',speaking(i)?'#59ffc3':i===me?gold:'#adcdb54f',speaking(i)?3:1)
         if(!v.seated[i])hit(x-87,top,174,51,'seat',i)
         text((i+1)+'号',x-65,top+26,13,tones[t],700)
         text(v.seated[i]?name(i)+(v.host===i?' · 房主':''):'空座 · 可选',x+18,top+26,14,v.seated[i]?cream:muted)
@@ -172,8 +174,8 @@ function paint(ui,ctx,H,image,W=390) {
     links.forEach(([title,act],i)=>link(title,18+354*(i+.5)/links.length,foot,act))
   }
   function header(title) {
-    link('退出',42,26,'exitMenu',cream)
-    text(title,mid,26,17,cream,650)
+    link('退出',chat&&!wide?30:42,26,'exitMenu',cream,chat&&!wide?56:75)
+    text(title,chat&&!wide?212:mid,26,chat&&!wide?15:17,cream,650)
     if(v.state==='finished')link('牌谱',W-98,26,'log',gold,54)
     link('规则',W-39,26,'rules',gold,54)
     line(51,20,W-20)
@@ -190,7 +192,7 @@ function paint(ui,ctx,H,image,W=390) {
       text(teams[t]+(me%2===t?' · 我方':' · 对手'),x+82,H*.37,18,tones[t],700)
       for(let j=0;j<3;j++){
         const i=j*2+t,y=H*.37+24+j*60
-        rect(x,y,164,48,10,'#13483f','#adcdb52e')
+        rect(x,y,164,48,10,'#13483f',speaking(i)?'#59ffc3':'#adcdb52e',speaking(i)?3:1)
         if(!v.seated[i])hit(x,y,164,48,'seat',i)
         text((i+1)+'号',x+24,y+24,13,tones[t],600)
         text(v.seated[i]?name(i)+(v.host===i?' · 房主':'') : '空座 · 可选',x+98,y+24,13,v.seated[i]?cream:muted)
@@ -324,7 +326,7 @@ function paint(ui,ctx,H,image,W=390) {
     const fin=g.finish.indexOf(i),a=ui.motion && ui.motion.seat===i?ui.motion:null
     const count=fin>=0?places[fin]:g.counts[i]+(wide?'张':' 张')
     const passed=(a && a.pass) || g.last[i]==='过'
-    const border=active?gold:owner?role.edge:role.edge+'66'
+    const border=speaking(i)?'#59ffc3':active?gold:owner?role.edge:role.edge+'66'
     const bw=wide?142:66,bh=wide?46:66,top=y-(wide?23:27)
     if(a){
       const d=2+5*a.progress
@@ -332,7 +334,7 @@ function paint(ui,ctx,H,image,W=390) {
       rect(x-bw/2-d,top-d,bw+2*d,bh+2*d,11+d,null,role.edge,2)
       ctx.restore()
     }
-    rect(x-bw/2,top,bw,bh,11,role.body,border,active||owner?2:1)
+    rect(x-bw/2,top,bw,bh,11,role.body,border,speaking(i)?3:active||owner?2:1)
     if(wide){
       sideBadge(role,x-47,y,40,40,true)
       text(playerName(i),x-20,y-9,13,cream,700,'left')
@@ -437,8 +439,9 @@ function paint(ui,ctx,H,image,W=390) {
     const mine=g.turn===me
     if(wide)wideBoard(online)
     else{
-      link('退出',39,25,'exitMenu',cream,67)
-      text((online?'房 '+v.code:'单机练习')+'   ·   第 '+v.round+' 局',192,25,15,cream,650)
+      link('退出',chat?30:39,25,'exitMenu',cream,chat?56:67)
+      if(chat)text(v.code+' · 第'+v.round+'局',220,25,13,cream,650)
+      else text((online?'房 '+v.code:'单机练习')+'   ·   第 '+v.round+' 局',192,25,15,cream,650)
       link('牌谱',308,25,'log',gold,48);link('规则',359,25,'rules',gold,48)
       rect(12,48,366,base-106,24,'#0b574c82','#adcb9547')
       rect(17,53,356,base-116,20,null,'#adcb9527')

@@ -6,7 +6,7 @@ const {WebSocketServer}=require('./vendor/ws')
 const R=require('./room')
 const rng=()=>crypto.randomInt(0x100000000)/0x100000000
 const load=f=>fs.readFileSync(path.join(__dirname,f))
-const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller']
+const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller','voice']
 function bundle(){
   return "const factories={},loaded={};function require(id){if(!loaded[id]){const m={};factories[id](m,require);loaded[id]=m.exports}return loaded[id]}\n"+
     [...scripts,...fs.readdirSync(path.join(__dirname,'vendor/QRCode')).filter(f=>f.endsWith('.js')).map(f=>f.slice(0,-3))].map(id=>"factories['./"+id+"']=function(module,require){\n"+load((scripts.includes(id)?'':'vendor/QRCode/')+id+'.js')+"\n}").join('\n')+'\n'+ "const QR=require('./index');"+qr.toString()+"\n"+load('client.js')
@@ -50,7 +50,7 @@ function makeHub(report=()=>{},password=null){
       const r=R.create(c.uid,code,now)
       if(password!==null)r.ticket=crypto.randomBytes(18).toString('hex')
       r.names=[name,'','','','','']
-      rooms.set(code,r);c.code=code
+      rooms.set(code,r);c.audio=null;c.code=code
       return {...view(r,c.uid,now),ticket:r.ticket}
     }
     const r=rooms.get(m.code)
@@ -67,6 +67,7 @@ function makeHub(report=()=>{},password=null){
       changed=R.dispatch(r,c.uid,m,now,rng)
       if(m.action==='join' && old<0)r.names[r.users.indexOf(c.uid)]=name
     }
+    if(c.code!==r.code)c.audio=null
     c.code=r.code
     if(m.action==='leave'||m.action==='dismiss'){
       const closed=r.state==='closed'
@@ -74,7 +75,7 @@ function makeHub(report=()=>{},password=null){
       const result={code:r.code,rev:r.rev,left:true,closed}
       for(const other of clients){
         if(other.code!==r.code || (!closed && other.uid!==c.uid))continue
-        other.code=null
+        other.audio=null;other.code=null
         if(other!==c)send(other,{event:'update',room:result})
       }
       c.code=null
@@ -85,15 +86,39 @@ function makeHub(report=()=>{},password=null){
     if(changed)broadcast(r,c,now)
     return view(r,c.uid,now)
   }
+  // Voice is bound to the already seated socket, never to a client-supplied identity.
+  // A dropped audio frame must not queue behind a slow player's card updates.
+  function voiceSettings(c,m){
+    const room=rooms.get(c.code)
+    if(!room || c.code!==m.code || !room.users.includes(c.uid) || room.expires<Date.now())return
+    c.audio={room,mic:m.mic===true,listen:m.listen===true}
+  }
+  function relay(c,buf){
+    const r=rooms.get(c.code),now=Date.now()
+    if(!r || r!==c.audio?.room || !c.audio.mic || r.expires<now || buf.length!==264 ||
+      buf.readUInt32BE(0)!==Number(c.code) || buf[7]>88)return
+    const seat=r.users.indexOf(c.uid)
+    if(seat<0)return
+    if(!c.voiceWindow || now-c.voiceWindow>=1000){c.voiceWindow=now;c.voiceFrames=0}
+    if(++c.voiceFrames>40)return
+    buf[4]=seat
+    for(const p of clients){
+      if(p.uid===c.uid || p.code!==c.code || p.audio?.room!==r || !p.audio.listen ||
+        !r.users.includes(p.uid) || p.readyState!==1 || p.bufferedAmount>4096)continue
+      p.send(buf)
+    }
+  }
   function attach(c){
     clients.add(c);c.alive=true
     c.on('error',()=>c.terminate())
     c.on('pong',()=>{c.alive=true})
     c.on('close',()=>clients.delete(c))
-    c.on('message',raw=>{
+    c.on('message',(raw,binary)=>{
       let m
       try {
+        if(binary)return relay(c,raw)
         m=JSON.parse(String(raw))
+        if(m?.action==='voice')return voiceSettings(c,m)
         const room=handle(c,m)
         send(c,{id:m.id,room})
         if(m.action==='start') report('开局成功，真人 '+room.seated.filter(Boolean).length+' 位，电脑 '+room.seated.filter(x=>!x).length+' 位')
@@ -106,7 +131,14 @@ function makeHub(report=()=>{},password=null){
   }
   function tick(now=Date.now()){
     for(const [code,r] of rooms){
-      if(r.expires<now){rooms.delete(code);if(code===primary)primary=newCode();continue}
+      if(r.expires<now){
+        rooms.delete(code);if(code===primary)primary=newCode()
+        for(const c of clients)if(c.code===code){
+          c.code=null;c.audio=null
+          send(c,{event:'update',room:{code,rev:r.rev+1,left:true,closed:true}})
+        }
+        continue
+      }
       if(r.state==='playing' && r.deadline<=now && [...clients].some(c=>c.code===code&&r.users.includes(c.uid))){
         R.move(r,R.bot(r.game),now);r.rev++;r.expires=now+14400000;broadcast(r,null,now)
       }
@@ -129,6 +161,7 @@ function makeServer(password=process.env.TABLE_PASSWORD||''){
   const routes=new Map([
     ['/', ['text/html; charset=utf-8',load('index.html')]],
     ['/healthz',['text/plain','ok']],
+    ['/capture.js',['text/javascript; charset=utf-8',load('capture.js')]],
     ['/lake.jpg',['image/jpeg',load('lake.jpg')]],
     ['/court.png',['image/png',load('court.png')]],
     ['/game.js',['text/javascript; charset=utf-8',Buffer.from(bundle())]]

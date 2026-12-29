@@ -14,7 +14,10 @@ function connect(){
     const s=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/socket')
     const timeout=setTimeout(()=>s.close(),5000)
     s.onopen=()=>{clearTimeout(timeout);connectPromise=null;offline(false);resolve(s)}
+    s.binaryType='arraybuffer'
     s.onmessage=e=>{
+      if(s!==socket)return
+      if(typeof e.data!=='string'){voice.receive(e.data);return}
       const data=JSON.parse(e.data)
       if(data.event==='update'){game.receive(data.room);return}
       const p=pending.get(data.id)
@@ -23,7 +26,7 @@ function connect(){
     s.onclose=()=>{
       clearTimeout(timeout)
       if(s!==socket)return
-      socket=null;connectPromise=null;reject(Error('请检查网络连接'))
+      voice.reset();socket=null;connectPromise=null;reject(Error('请检查网络连接'))
       for(const [k,p] of pending){clearTimeout(p.timer);p.reject(Error('连接断开'));pending.delete(k)}
       if(game.u.mode==='cloud')offline(true)
     }
@@ -75,6 +78,7 @@ function dialog(mode,code=''){
     $('form').onsubmit=e=>{
       e.preventDefault()
       if(!invite&&!joining){createPassword=pass.value;pass.value=''}
+      if(!invite)voice.unlock()
       if(!invite)save('nickname',$('nick').value.trim())
       finish(joining?$('code').value:true)
     }
@@ -85,7 +89,35 @@ const canvas=document.querySelector('canvas')
 // Keep a native control over the canvas so embedded browsers do not need
 // pointer capture or a JavaScript modal to start the table.
 const startButton=$('startGame')
+const bar=$('voiceBar')
+let voiceTimer
+const voice=require('./voice').create({
+  mic:$('mic'),speaker:$('speaker'),bar,label:$('micLabel'),
+  redraw:()=>game.render(),
+  notify:msg=>{
+    const el=$('voiceToast')
+    el.textContent=msg;el.hidden=false;clearTimeout(voiceTimer)
+    voiceTimer=setTimeout(()=>{el.hidden=true},3200)
+  }
+})
+function drawVoice(u){
+  const show=u.v && u.mode==='cloud' && socket?.readyState===1 && !document.hidden
+  bar.hidden=!show || u.panel==='log' || u.panel==='rules' || u.panel==='score'
+  if(!show)return
+  voice.bind(socket,u.v)
+  if(bar.hidden)return
+  const r=canvas.getBoundingClientRect(),scale=r.width/u.width,wide=u.width>390
+  const table=u.v.state==='playing'||u.motion
+  const x=wide?u.width-239:60,y=wide && table?19:25
+  Object.assign(bar.style,{left:(r.left+x*scale)+'px',top:(r.top+(y-17)*scale)+'px',
+    transform:'scale('+scale+')'})
+}
+document.addEventListener('click',e=>{
+  if(game.u.mode==='cloud' && !document.hidden && !bar.contains(e.target))voice.unlock()
+})
+window.addEventListener('pagehide',()=>voice.reset())
 function drawStart(u){
+  drawVoice(u)
   const hit=u.hits.find(h=>h.act==='start')
   startButton.hidden=!hit
   if(!hit)return
@@ -101,6 +133,7 @@ function drawStart(u){
 const game=require('./controller')({
   drawStart,
   roomHome(){
+    voice.reset();$('voiceToast').hidden=true
     offline(false)
     $('layer').hidden=true
     if(typeof history!=='undefined' && location.search)history.replaceState(null,'',location.pathname)
@@ -108,6 +141,7 @@ const game=require('./controller')({
   online:true,read,save,call,confirm:s=>confirm(s),create:()=>dialog('create'),
   ask:()=>dialog('join'),copy:c=>dialog('invite',c)
 })
+game.u.talking=voice.talking
 startButton.onclick=()=>game.action('start').catch(()=>{
   $('message').textContent='开局失败，请刷新页面重新入座'
   $('message').hidden=false
@@ -171,7 +205,10 @@ if(!window.PointerEvent && canvas.addEventListener){
     },{passive:false})
   }
 }
-document.addEventListener('visibilitychange',()=>document.hidden?game.hide():game.show())
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){voice.reset();game.hide()}
+  else game.show()
+})
 window.addEventListener('pageshow',e=>{if(e.persisted)game.show()})
 const roomCode=new URLSearchParams(location.search).get('room')
 const inviteKey=new URLSearchParams((location.hash||'').slice(1)).get('invite')

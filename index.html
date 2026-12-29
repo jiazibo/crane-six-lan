@@ -3,7 +3,19 @@
 section{position:fixed;inset:0;background:#001f1bc9;display:grid;place-items:center;z-index:2}article{background:#093d36;border:1px solid #b9a470;border-radius:22px;padding:25px 24px;width:min(90vw,360px);text-align:center;max-height:94dvh;overflow:auto}small{color:#ffd594;letter-spacing:.2em;font-size:14px}h1{font:700 28px "Songti SC",serif;margin:10px auto 20px}input,button{border:1px solid #57877c;font-size:17px;background:#052e29;color:#faf3e1;border-radius:10px;display:block;width:100%;padding:13px;margin:12px auto;text-align:center}button{font-weight:bold;cursor:pointer}button[type=submit]{background:linear-gradient(#ffe7b2,#e7b269);color:#14332f;border-color:#ffde9a}button[type=button]{background:transparent;border:none;color:#b5d4ce;font-size:15px;margin-bottom:0}p{line-height:1.6;font-size:15px;margin:10px 0;color:#c9e3d9}img{width:80%;border-radius:12px}a{user-select:text;-webkit-user-select:text;color:#fff3d4;overflow-wrap:anywhere;font-size:14px}input::placeholder{color:#b4cdc6}[hidden]{display:none!important}#message{position:fixed;top:5%;background:#762e20;padding:9px 20px;z-index:3;border-radius:12px}
 #startGame{position:fixed;z-index:1;touch-action:manipulation;margin:0;padding:0;font-weight:700;background:linear-gradient(#ffe7af,#e8b366);color:#102e29;border:1px solid #ffedc1;box-shadow:0 3px 0 #001b1866}
 #startGame:active,#startGame:disabled{filter:brightness(.87)}
+#voiceBar{position:fixed;display:flex;gap:3px;z-index:1;transform-origin:0 0}
+#voiceBar button{display:flex;align-items:center;justify-content:center;gap:3px;margin:0;padding:0;width:36px;height:34px;font-size:13px;color:#ecd8ae;background:#123c36;border:1px solid #749085;border-radius:10px;touch-action:manipulation}
+#voiceBar #mic{width:61px}
+#voiceBar button[aria-pressed=true]{color:#b1ffe0;background:#125745;border-color:#54c99f}
+#voiceBar #mic.speaking{color:#06342e;background:#64f5bf;box-shadow:0 0 9px #58edac73}
+#voiceBar svg{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#voiceBar [aria-pressed=true] .slash{display:none}
+#voiceToast{position:fixed;top:17%;max-width:95vw;padding:10px 16px;border-radius:12px;background:#021915f5;border:1px solid #a89262;z-index:3;font-size:15px;pointer-events:none}
 </style></head><body><canvas aria-label="云鹤六人掼蛋牌桌"></canvas>
+<div hidden id="voiceBar" role="group" aria-label="全桌语音">
+<button id="mic" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/><path class="slash" d="M2 2l20 20"/></svg><span id="micLabel">开麦</span></button>
+<button id="speaker" type="button" aria-pressed="false" aria-label="打开扬声器"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9h4l6-5v16l-6-5H2zM16 8q4 4 0 8M19 5q6 7 0 14"/><path class="slash" d="M2 2l20 20"/></svg></button>
+</div><div hidden id="voiceToast" role="status"></div>
 <button hidden id="startGame" type="button">开始对局</button>
 <section hidden id="layer"><article><form id="form"><small>云 鹤 牌 社 · 好 友 对 局</small><h1 id="title"></h1><img hidden id="qr" alt="邀请二维码"><a id="url" hidden></a><p id="tip"></p>
 <button hidden type="button" id="shareLink" style="color:#ffda90;border:1px solid #b9a470">复制邀请链接</button>
