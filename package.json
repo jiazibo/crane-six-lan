@@ -1,0 +1,13 @@
+{
+  "name": "crane-six-friends",
+  "private": true,
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test *.test.js",
+    "build": "tar -xzf vendor.tar.gz && node --check server.js"
+  }
+}

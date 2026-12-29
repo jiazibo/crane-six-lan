@@ -1,0 +1,453 @@
+const paint=require('./paint')
+const C=require('./cards')
+const A=require('./arrange')
+const R=require('./room')
+const T=require('./tribute')
+const rules=[
+  '六人交叉坐，青朱两队各三人。三副牌，',
+  '每人 27 张。首局打 2，随机一人先出。',
+  '大王 ＞ 小王 ＞ 级牌 ＞ A 至 2（跳过级牌）。',
+  '红心级牌可替代普通牌，不能替代大小王。',
+  '可出单张、对子、三张、三带二、五张顺子、',
+  '三连对、钢板（连续两组三张）。A 可接 2。',
+  '四张起炸。同花顺压五张炸，低于六张炸。',
+  '六王炸最大。其余同型比点，顺子按原点数。',
+  '过牌后仍可跟新牌。无人压过已走完的玩家，',
+  '由其下一个有牌的队友接风，无队友则顺延。',
+  '每人首次 120 秒，之后 60 秒，超时代出。',
+  '过牌算一次，选贡还贡各 60 秒，另计。',
+  '点组内任一张选整组，长按单选，横滑多选。',
+  '再点取消，点出牌确认。提示优先不拆组。',
+  '手动理牌可拖动，选多张点成组，点完成退出。'
+]
+const scoring=[
+  '第 1 至 6 名依次得 5、4、3、3、1、0 分。',
+  '队内合计，高分队按分差升级，最高到 A。',
+  '差 1～3 分升 1 级，差 4～6 分升 3 级，',
+  '差 7 分以上升 5 级。平局不升级。',
+  '过 A 须本队赢分、拿头游、无人垫底。',
+  '未过保留 A。平局打头游队原级。',
+  '五、六名各贡最大牌，红心级牌不进贡。',
+  '大贡给头游并先出。同大由头游选，优先队友。',
+  '另一张给二游。各还一张不超过 10 的非级牌，',
+  '没有符合条件的就还最小牌。',
+  '两位进贡者共有三个大王，免贡，头游先出。'
+]
+function create(platform) {
+  const u={rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
+    starting:false,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null}
+  let screen,photo,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
+  let busyAction='',waitingStart=null
+  let clockTimer,frame=null,deadline=0,pausedAt=0
+  function stopDrawing(){
+    clearTimeout(clockTimer)
+    if(frame!==null)cancelAnimationFrame(frame)
+    frame=null
+  }
+  // Visual refreshes never submit a move, poll the room or touch saved cards.
+  function refresh(){
+    frame=null
+    if(!visible || !u.v)return
+    const now=Date.now(),left=Math.max(0,deadline-now)
+    u.seconds=Math.ceil(left/1000)
+    if(u.motion){
+      u.motion.progress=Math.min(1,Math.max(0,(now-u.motion.start)/u.motion.duration))
+      if(u.motion.progress>=1)u.motion=null
+    }
+    render()
+    if(u.motion && typeof requestAnimationFrame==='function')frame=requestAnimationFrame(refresh)
+    else if(u.motion)clockTimer=setTimeout(refresh,32)
+    else if(left && u.v.state==='playing')clockTimer=setTimeout(refresh,(left-1)%1000+1)
+  }
+  function present(v,old){
+    stopDrawing()
+    const now=Date.now()
+    const sameRound=old && old.code===v.code && old.round===v.round && old.me===v.me
+    const same=sameRound && old.rev===v.rev
+    const end=now+(v.remaining||0)
+    deadline=same?Math.min(deadline,end):end
+    if(!same){
+      u.motion=null
+      if(visible && u.panel!=='log' && sameRound && old.state==='playing' && v.game && v.game.step===old.game.step+1){
+        const move=v.game.history[0]
+        const quick=u.mode==='local' && (u.speed || u.fast)
+        const duration=quick?(u.speed?105:210):v.state==='finished'?900:560
+        u.motion={seat:move.seat,pass:!move.ids.length,start:now,duration,progress:0}
+      }
+    }
+    refresh()
+  }
+  function render(){
+    if(!screen || !visible)return
+    paint(u,screen.ctx,screen.H,photo,screen.W)
+    if(platform.drawStart)platform.drawStart(u)
+  }
+  function toast(msg) {
+    u.notice=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{u.notice='';render()},1850);render()
+  }
+  function endGesture(){
+    if(gesture)clearTimeout(gesture.hold)
+    gesture=null;u.drop=null
+  }
+  function clear(){u.chosen=[];hintIndex=0;endGesture()}
+  function toggleGroup(ids){
+    const all=ids.every(id=>u.chosen.includes(id))
+    u.chosen=all?u.chosen.filter(id=>!ids.includes(id)):Array.from(new Set(u.chosen.concat(ids)))
+    hintIndex=0
+  }
+  function layoutKey(v) {
+    return [u.mode,v.code,v.round,v.me,v.game.level].join('/')
+  }
+  function saveLayout(){
+    platform.save('arrange_'+u.mode,{key:layoutKey(u.v),layout:u.layout})
+  }
+  function updateLayout(v,old){
+    const g=v.game
+    if(!g || v.state!=='playing' || !g.hand.length || T.pending(g)){
+      u.editing=false;u.drop=null;u.layout=null;u.undo=[]
+      return
+    }
+    const same=old && old.game && old.state==='playing' && u.layout && layoutKey(old)===layoutKey(v)
+    if(!same){
+      const prior=platform.read('arrange_'+u.mode)
+      const cached=prior && prior.key===layoutKey(v) && prior.layout
+      const valid=cached && Array.isArray(cached.order) && g.hand.every(c=>cached.order.includes(c))
+      u.layout=valid?A.reconcile(cached,g.hand,g.level):A.plain(g.hand,g.level)
+      u.undo=[];u.editing=false;u.drop=null
+    }else if(g.hand.length!==u.layout.order.length || g.hand.some(id=>!u.layout.order.includes(id))){
+      u.layout=A.reconcile(u.layout,g.hand,g.level)
+      u.undo=[];clear();u.editing=false
+    }
+  }
+  function changeLayout(layout){
+    if(JSON.stringify(layout)!==JSON.stringify(u.layout)){
+      u.undo=u.undo.slice(-19).concat([u.layout])
+      u.layout=layout;saveLayout()
+    }
+    clear()
+  }
+  function editAction(act,arg){
+    if(!u.layout || u.fast)return
+    const g=u.v.game
+    switch(act){
+      case 'arrange':{
+        const reserve=u.layout.pairedWild
+        changeLayout(A.automatic(g.hand,g.level,!reserve))
+        const {turns,singles,bombs}=A.summary(u.layout,g.level)
+        toast('共 '+turns+' 手 · '+bombs+' 炸 · '+singles+' 单 · '+(reserve?'已留逢人配':'点牌选组，长按单选'))
+        return
+      }
+      case 'edit':
+        u.editing=true;endGesture();break
+      case 'done':
+        u.editing=false;clear();break
+      case 'byRank':
+        changeLayout(A.plain(g.hand,g.level));break
+      case 'undo':
+        if(u.undo.length){u.layout=u.undo.pop();saveLayout();clear()}
+        break
+      case 'group':
+        if(u.chosen.length>=2){
+          const first=u.layout.order.findIndex(id=>u.chosen.includes(id))
+          changeLayout(A.move(u.layout,u.chosen,first,true))
+        }
+        break
+      case 'ungroup':
+        changeLayout(A.ungroup(u.layout,u.chosen));break
+      case 'pickGroup':{
+        const ids=u.layout.groups[arg]
+        if(!ids)return
+        toggleGroup(ids)
+        break
+      }
+    }
+    render()
+  }
+  function schedule(ms) {
+    clearTimeout(timer)
+    if(!visible || !u.v) return
+    timer=setTimeout(tick,ms)
+  }
+  function accept(v) {
+    const old=u.v
+    if(!old || old.rev!==v.rev) {
+      if(!old || old.round!==v.round || v.state!=='playing' || !old.game ||
+        T.pending(old.game) || T.pending(v.game) || old.game.turn===old.me) clear()
+      const reading=u.panel==='log' && old && old.code===v.code && old.round===v.round &&
+        old.game && v.game && v.game.step>=old.game.step && !(old.state==='finished' && v.state==='playing')
+      // Follow live play at the top. Otherwise keep the same hand in view.
+      if(reading && u.logOffset>0)u.logOffset+=v.game.step-old.game.step
+      if(!old || old.round!==v.round || old.state!==v.state) {
+        if(!reading)u.panel=''
+        u.fast=false
+      }
+      if(v.game && v.game.turn===v.me && T.pending(v.game) && !u.chosen.length && v.game.tribute.phase==='choose')
+        u.chosen=T.auto(v.game)
+      hintIndex=0
+    }
+    updateLayout(v,old)
+    u.v=v
+    present(v,old)
+    if(u.mode==='cloud')schedule(v.state==='playing'?950:1650)
+    else if(v.state==='playing')schedule(v.game.turn===v.me && !u.fast?v.remaining:u.speed?120:u.fast?240:850)
+    else clearTimeout(timer)
+  }
+  function localUpdate() {
+    const r=u.saved
+    r.rev++
+    platform.save('local',r)
+    accept(R.view(r,'me'))
+  }
+  function startLocal(fresh) {
+    if(remoteBusy)return toast('正在连接好友房')
+    u.mode='local'
+    if(fresh || !u.saved || (u.saved.result && u.saved.result.cleared)) {
+      platform.save('arrange_local',null)
+      u.saved=R.create('me','',Date.now())
+      R.begin(u.saved,Date.now(),Math.random)
+    }else if(u.saved.state==='playing' && u.saved.game.turn===0){
+      u.saved.deadline=Date.now()+R.turnMs(u.saved)
+    }
+    localUpdate()
+  }
+  function home(){
+    stopDrawing();u.motion=null;pausedAt=0
+    epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
+    u.editing=false;u.undo=[];u.layout=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice='';render()
+  }
+  async function cloud(action,extra={}) {
+    if(remoteBusy) {
+      if(action!=='sync') toast('正在同步，请稍后再试')
+      return
+    }
+    const start=epoch
+    remoteBusy=true;busyAction=action
+    try {
+      const res=await platform.call(Object.assign({action,code:u.code,rev:u.v?u.v.rev:0},extra))
+      if(start!==epoch)return
+      if(res.error)throw Error(res.error)
+      if(res.room.left) {u.code='';platform.save('code','');home();return}
+      u.mode='cloud';u.code=res.room.code;platform.save('code',u.code)
+      if(!u.v || res.room.code!==u.v.code || res.room.rev>=u.v.rev)accept(res.room)
+    } catch(e) {
+      if(start!==epoch)return
+      const msg=e.message||'网络异常，稍后重试'
+      if(/房间已失效|找不到这个房间|未入座/.test(msg) && (!extra.code || u.code===extra.code)) {
+        u.code='';platform.save('code','');home()
+      }
+      toast(msg.length>23?'连接失败，请检查网络或重新打开邀请链接':msg)
+      if(u.v) schedule(1400)
+    } finally {
+      if(start===epoch){
+        remoteBusy=false;busyAction=''
+        if(action==='start'){u.starting=false;render()}
+        if(waitingStart){
+          const request=waitingStart
+          waitingStart=null
+          if(u.v && u.v.state==='waiting' && u.v.me===u.v.host && u.v.code===request.code && u.v.rev===request.rev){
+            return cloud('start',request)
+          }
+          u.starting=false
+          if(u.v && u.v.state==='waiting')toast('座位已变化，请重新点开局')
+          else render()
+        }
+      }
+    }
+  }
+  function tick() {
+    if(!visible || !u.v) return
+    const v=u.v,g=v.game
+    if(u.mode==='cloud') {
+      if(v.state==='playing' && u.fast && g.turn===v.me) {
+        const hands=g.counts.map(n=>({length:n}))
+        hands[v.me]=g.hand
+        cloud('play',{ids:R.bot(Object.assign({},g,{hands}))})
+      } else cloud('sync')
+    } else if(v.state==='playing') {
+      const timed=g.turn===v.me && !u.fast
+      if(timed && Date.now()<deadline){schedule(deadline-Date.now());return}
+      if(!timed && (u.panel || gesture)){schedule(350);return}
+      R.move(u.saved,R.bot(u.saved.game),Date.now());localUpdate()
+    }
+  }
+  function submit(ids) {
+    if(u.mode==='cloud') {
+      const g=u.v.game
+      if(ids.length && !T.pending(g) && !C.identify(ids,g.level,g.top)) return toast('牌型不符或没有压过上家')
+      return cloud('play',{ids})
+    }
+    try {
+      if(u.saved.game.turn!==0) throw Error('还没轮到你')
+      if(Date.now()>=deadline)return tick()
+      R.move(u.saved,ids,Date.now());localUpdate()
+    } catch(e) {toast(e.message)}
+  }
+  function hint(g) {
+    if(T.pending(g)) {
+      const t=g.tribute
+      const options=t.phase==='choose'?t.offers.map(a=>a.card):T.returns(g.hand,g.level).reverse()
+      u.chosen=[options[hintIndex++%options.length]]
+    } else {
+      const choices=A.hints(g.hand,g.level,g.top,u.layout)
+      if(!choices.length) {u.chosen=[];toast('没有更大的牌，可以过牌');return}
+      u.chosen=choices[hintIndex++%choices.length].ids
+    }
+  }
+  function join(code) {
+    if(!u.online)return toast('当前为单机版')
+    if(!/^[1-9]\d{5}$/.test(code))return toast('请输入六位房号')
+    return cloud('join',{code})
+  }
+  async function action(act,arg) {
+    const v=u.v,g=v&&v.game
+    if(['arrange','edit','done','byRank','undo','group','ungroup','pickGroup'].includes(act))return editAction(act,arg)
+    if(u.editing && ['play','pass','hint','auto'].includes(act))return
+    switch(act) {
+      case 'create':if(await platform.create())return cloud('create');return
+      case 'seat':return cloud('seat',{seat:arg})
+      case 'join':{const code=await platform.ask();if(code)join(code.trim());return}
+      case 'resume':return join(u.code)
+      case 'copy':platform.copy(v.code);return
+      case 'start': {
+        if(!v || v.state!=='waiting' || v.me!==v.host || u.starting)return
+        if(remoteBusy && busyAction!=='sync')return toast('座位更新中，请稍后再点')
+        const request={code:v.code,rev:v.rev,fill:!v.seated.every(Boolean)}
+        u.starting=true;u.notice='';render()
+        if(remoteBusy){waitingStart=request;return}
+        return cloud('start',request)
+      }
+      case 'back':
+        if(u.mode==='cloud' && v.state!=='playing') {
+          if(await platform.confirm('确认退出房间？'))cloud('leave')
+        } else if(u.mode==='local' || await platform.confirm('暂离后可回房，超时将自动出牌。')) home()
+        return
+      case 'practice':startLocal(false);return
+      case 'reset':
+        if(await platform.confirm('重新发牌会覆盖本机练习进度。'))startLocal(true)
+        return
+      case 'next':
+        if(u.mode==='cloud') return cloud('next')
+        R.begin(u.saved,Date.now(),Math.random);localUpdate();return
+      case 'pass':return submit([])
+      case 'play':return submit(u.chosen.slice())
+      case 'offer':u.chosen=[arg];break
+      case 'hint':hint(g);break
+      case 'clear':clear();break
+      case 'speed':u.speed=!u.speed;schedule(100);break
+      case 'auto':u.fast=!u.fast;clear();schedule(200);break
+      case 'rules':case 'score':u.panel=act;break
+      case 'log':endGesture();u.panel='log';u.logOffset=0;u.notice='';break
+      case 'logPage':
+        if(arg==='latest')u.logOffset=0
+        else if(arg==='first')u.logOffset=g.history.length
+        else u.logOffset=Math.round(u.logOffset)+arg*u.logMetrics.rows
+        break
+      case 'close':u.panel='';break
+    }
+    render()
+  }
+  function at(x,y) {
+    for(let i=u.hits.length-1;i>=0;i--){
+      const a=u.hits[i]
+      if(x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h)return a
+    }
+  }
+  function select(id) {
+    const g=u.v.game
+    if(T.pending(g)) {
+      if(g.turn!==u.v.me || g.tribute.phase==='choose') return
+      if(!T.returns(g.hand,g.level).includes(id)) {toast('请选择 10 及以下非级牌，无牌则还最小');return}
+      u.chosen=[id]
+    } else {
+      const order=u.layout?u.layout.order:g.hand
+      const a=order.indexOf(gesture.start),b=order.indexOf(id)
+      const range=order.slice(Math.min(a,b),Math.max(a,b)+1)
+      u.chosen=gesture.remove?gesture.prev.filter(c=>!range.includes(c)):Array.from(new Set(gesture.prev.concat(range)))
+    }
+    hintIndex=0;render()
+  }
+  function scrollLog(pixels){
+    if(u.panel!=='log' || !u.logMetrics)return
+    u.logOffset+=pixels/u.logMetrics.step
+    render()
+  }
+  function down(x,y) {
+    const a=at(x,y)
+    if(!a)return
+    if(a.act==='logList'){gesture={log:true,y};return}
+    if(a.act!=='card')return action(a.act,a.arg)
+    const t=gesture={start:a.arg,prev:u.chosen.slice(),remove:u.chosen.includes(a.arg),x,y,editing:u.editing}
+    if(t.editing)return
+    const group=u.layout && u.layout.groups.find(ids=>ids.includes(a.arg))
+    if(!group || T.pending(u.v.game))return select(a.arg)
+    // Preview a whole group immediately. A hold or swipe instead starts from
+    // the selection as it was before touching the group.
+    toggleGroup(group)
+    t.groupTap=true
+    t.hold=setTimeout(()=>{
+      if(gesture===t && !t.moving)select(t.start)
+    },450)
+    render()
+  }
+  function drag(x,y) {
+    if(!gesture)return
+    if(gesture.log){
+      const delta=gesture.y-y
+      gesture.y=y
+      return scrollLog(delta)
+    }
+    if(gesture.editing){
+      if(!u.editing || (!gesture.moving && Math.hypot(x-gesture.x,y-gesture.y)<7))return
+      gesture.moving=true
+      u.chosen=gesture.remove?gesture.prev.slice():[gesture.start]
+      u.drop=A.dropSlot(u.hits,x,y)
+      render()
+    }else{
+      const a=at(x,y)
+      if(!a || a.act!=='card')return
+      if(gesture.groupTap && !gesture.moving){
+        if(a.arg===gesture.start || Math.hypot(x-gesture.x,y-gesture.y)<7)return
+        clearTimeout(gesture.hold)
+        gesture.moving=true
+      }
+      select(a.arg)
+    }
+  }
+  function up(cancel=false){
+    const t=gesture
+    if(!t)return
+    if(t.log){endGesture();return}
+    if(cancel)u.chosen=t.prev
+    else if(t.editing && u.editing){
+      if(t.moving && !u.drop)u.chosen=t.prev
+      else if(t.moving)changeLayout(A.move(u.layout,u.chosen,u.drop.slot))
+      else select(t.start)
+    }
+    endGesture();render()
+  }
+  return {u,down,drag,scrollLog,receive(v){if(u.mode==="cloud" && v.code===u.code && u.v && v.rev>u.v.rev)accept(v)},up:()=>up(),cancel:()=>up(true),action,join,
+    setScreen(ctx,H,W=390){
+      if(gesture && (screen.W!==W || screen.H!==H)){
+        if(gesture.editing)u.chosen=gesture.prev
+        endGesture()
+      }
+      screen={ctx,H,W};u.width=W;render()
+    },image(img){photo=img;render()},
+    court(img){u.court=img;render()},
+    hide(){
+      if(!visible)return
+      pausedAt=Date.now();visible=false;up(true);clearTimeout(timer);stopDrawing();u.motion=null
+    },
+    show(){
+      if(!visible && u.mode==='local' && u.v && u.v.state==='playing'){
+        deadline+=Date.now()-pausedAt
+        u.saved.deadline=deadline
+      }
+      visible=true;stopDrawing()
+      if(u.v)refresh()
+      else render()
+      schedule(150)
+    },
+    stop(){epoch++;visible=false;endGesture();stopDrawing();clearTimeout(timer);clearTimeout(toastTimer)}}
+}
+module.exports=create

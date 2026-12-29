@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: crane-six-friends
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm run build
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: TABLE_PASSWORD
+        sync: false

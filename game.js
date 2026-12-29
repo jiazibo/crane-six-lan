@@ -1,0 +1,67 @@
+const C=require('./cards')
+const Bot=require('./bot')
+function deal(level=0,first=0,random=Math.random) {
+  const deck=Array.from({length:162},(_,i)=>i)
+  for(let i=161;i>0;i--) {
+    const k=Math.floor(random()*(i+1))
+    const tmp=deck[i];deck[i]=deck[k];deck[k]=tmp
+  }
+  return {hands:Array.from({length:6},(_,i)=>C.sort(deck.slice(i*27,i*27+27),level)),
+    level,turn:first,finish:[],top:null,passed:[],last:Array(6).fill(''),step:0,history:[],played:Array(15).fill(0),acted:Array(6).fill(false),done:false}
+}
+// Earlier practice saves have only a short history. The first six turns visit every seat.
+function acted(g,i) {
+  return g.acted?g.acted[i]:g.step>=6 || g.history.some(m=>m.seat===i)
+}
+function next(g,i,team=false) {
+  for(let k=1;k<=6;k++) {
+    const j=(i+k)%6
+    if(g.hands[j].length && (!team || j%2===i%2)) return j
+  }
+  return team?next(g,i): -1
+}
+function play(g,i,ids) {
+  if(g.done || i!==g.turn) throw Error('还没轮到你')
+  if(!Array.isArray(ids) || ids.length>27 || ids.some(c=>!g.hands[i].includes(c))) throw Error('手牌无效')
+  if(ids.length) {
+    const m=C.identify(ids,g.level,g.top)
+    if(!m) throw Error('牌型不符或没有压过上家')
+    if(!g.played)g.played=Array(15).fill(0)
+    for(const c of ids)g.played[C.value(c)]++
+    g.top=Object.assign({seat:i},m)
+    g.passed=[]
+    g.last.fill('')
+    g.last[i]=m.kind
+    g.hands[i]=g.hands[i].filter(c=>!ids.includes(c))
+    if(!g.hands[i].length) g.finish.push(i)
+  } else {
+    if(!g.top) throw Error('首出不能过牌')
+    g.passed.push(i)
+    g.last[i]='过'
+  }
+  if(!g.acted)g.acted=g.hands.map((_,seat)=>acted(g,seat))
+  g.acted[i]=true
+  g.step++
+  // Keep earlier views stable when local practice advances to the next turn.
+  g.history=[{seat:i,ids:ids.slice(),kind:g.last[i]},...g.history]
+  if(g.finish.length===5) {
+    g.finish.push(next(g,i))
+    g.done=true
+    g.turn=-1
+    return
+  }
+  g.turn=next(g,i)
+  const owner=g.top.seat
+  if(g.hands.every((h,j)=>!h.length || j===owner || g.passed.includes(j))) {
+    g.turn=g.hands[owner].length?owner:next(g,owner,true)
+    g.top=null;g.passed=[];g.last.fill('')
+  }
+}
+function auto(g) {
+  return Bot.choose(view(g,g.turn))
+}
+function view(g,i) {
+  return {tribute:g.tribute||null,hand:g.hands[i].slice(),counts:g.hands.map(h=>h.length),level:g.level,
+    turn:g.turn,finish:g.finish,top:g.top,last:g.last,step:g.step,history:g.history,played:g.played?.slice(),done:g.done}
+}
+module.exports={deal,play,auto,view,acted}

@@ -1,0 +1,175 @@
+const $=id=>document.getElementById(id)
+const cache={}
+function read(k){try{return JSON.parse(localStorage.getItem('craneLan_'+k))||cache[k]}catch(e){return cache[k]}}
+function save(k,v){cache[k]=v;try{localStorage.setItem('craneLan_'+k,JSON.stringify(v))}catch(e){}}
+const uid=read('id')||Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+save('id',uid)
+let socket,serial=0,connectPromise
+const pending=new Map()
+function offline(on){$('message').textContent='连接中断，正在重试…';$('message').hidden=!on}
+function connect(){
+  if(socket && socket.readyState===1)return Promise.resolve(socket)
+  if(connectPromise)return connectPromise
+  connectPromise=new Promise((resolve,reject)=>{
+    const s=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/socket')
+    const timeout=setTimeout(()=>s.close(),5000)
+    s.onopen=()=>{clearTimeout(timeout);connectPromise=null;offline(false);resolve(s)}
+    s.onmessage=e=>{
+      const data=JSON.parse(e.data)
+      if(data.event==='update'){game.receive(data.room);return}
+      const p=pending.get(data.id)
+      if(p){clearTimeout(p.timer);pending.delete(data.id);p.resolve(data)}
+    }
+    s.onclose=()=>{
+      clearTimeout(timeout)
+      if(s!==socket)return
+      socket=null;connectPromise=null;reject(Error('请检查网络连接'))
+      for(const [k,p] of pending){clearTimeout(p.timer);p.reject(Error('连接断开'));pending.delete(k)}
+      if(game.u.mode==='cloud')offline(true)
+    }
+    s.onerror=()=>s.close()
+  })
+  return connectPromise
+}
+let createPassword=''
+async function call(data){
+  const password=data.action==='create'?createPassword:undefined
+  if(data.action==='create')createPassword=''
+  const ticket=read('ticket_'+data.code)
+  const s=await connect(),id=++serial
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);s.close();reject(Error('连接超时'))},5500)
+    pending.set(id,{resolve:result=>{
+      if(result.room?.ticket)save('ticket_'+result.room.code,result.room.ticket)
+      resolve(result)
+    },reject,timer})
+    s.send(JSON.stringify({...data,id,uid,password,ticket,name:read('nickname')||''}))
+  })
+}
+function dialog(mode,code=''){
+  const invite=mode==='invite',joining=mode==='join'
+  const ticket=read('ticket_'+code)
+  const pass=$('roomPassword'),share=$('shareLink')
+  pass.hidden=invite||joining
+  pass.required=!pass.hidden;pass.value=''
+  share.hidden=!invite;share.textContent='复制邀请链接'
+  $('layer').hidden=false
+  $('title').textContent=invite?'房号 '+code:joining?'加入好友房':'创建好友房'
+  $('tip').textContent=invite?'仅分享给本桌好友，收到链接的人都能入座':joining?(ticket?'输入昵称即可入座':'首次入座请打开房主发的完整邀请链接'):'使用部署时设置的开房口令，朋友无需填写'
+  $('qr').hidden=$('url').hidden=!invite
+  if(invite){
+    const link=location.origin+'/?room='+code+'#invite='+ticket
+    $('url').textContent=$('url').href=link
+    $('qr').src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(qr(link))
+    share.onclick=async()=>{
+      try{await navigator.clipboard.writeText(link);share.textContent='已复制，可发给好友'}
+      catch{share.textContent='请长按上方链接复制'}
+    }
+  }
+  $('nick').hidden=invite;$('nick').value=read('nickname')||''
+  $('code').hidden=!joining;$('code').required=joining;$('code').value=joining?code:''
+  $('ok').textContent=invite?'完成':joining?'确认入座':'创建房间'
+  $('cancel').hidden=invite
+  return new Promise(resolve=>{
+    const finish=v=>{$('layer').hidden=true;resolve(v)}
+    $('form').onsubmit=e=>{
+      e.preventDefault()
+      if(!invite&&!joining){createPassword=pass.value;pass.value=''}
+      if(!invite)save('nickname',$('nick').value.trim())
+      finish(joining?$('code').value:true)
+    }
+    $('cancel').onclick=()=>finish(null)
+  })
+}
+const canvas=document.querySelector('canvas')
+// Keep a native control over the canvas so embedded browsers do not need
+// pointer capture or a JavaScript modal to start the table.
+const startButton=$('startGame')
+function drawStart(u){
+  const hit=u.hits.find(h=>h.act==='start')
+  startButton.hidden=!hit
+  if(!hit)return
+  const r=canvas.getBoundingClientRect(),scale=r.width/u.width
+  Object.assign(startButton.style,{
+    left:(r.left+scale*hit.x)+'px',top:(r.top+scale*hit.y)+'px',
+    width:scale*hit.w+'px',height:scale*hit.h+'px',fontSize:16*scale+'px',borderRadius:12*scale+'px'
+  })
+  const missing=u.v.seated.filter(x=>!x).length
+  startButton.disabled=u.starting
+  startButton.textContent=u.starting?'正在发牌…':missing?'补 '+missing+' 位电脑 · 开始对局':'六人到齐 · 开始对局'
+}
+const game=require('./controller')({
+  drawStart,
+  online:true,read,save,call,confirm:s=>confirm(s),create:()=>dialog('create'),
+  ask:()=>dialog('join'),copy:c=>dialog('invite',c)
+})
+startButton.onclick=()=>game.action('start').catch(()=>{
+  $('message').textContent='开局失败，请刷新页面重新入座'
+  $('message').hidden=false
+})
+function fit(){
+  const style=getComputedStyle(document.body)
+  const px=k=>parseFloat(style[k])||0
+  const width=Math.max(1,innerWidth-px('paddingLeft')-px('paddingRight'))
+  const height=Math.max(1,innerHeight-px('paddingTop')-px('paddingBottom'))
+  const wide=width>height
+  let w,h,W
+  if(wide){
+    // Use the same logical units for the artwork, native start button and taps.
+    w=Math.min(width,1320,height*1060/382)
+    h=Math.min(height,820,w*640/708)
+    W=Math.max(708,382*w/h)
+  }else{
+    h=Math.min(height-(width>600?30:0),980)
+    w=Math.min(width,470,h*390/645)
+    W=390
+  }
+  const dpr=Math.min(3,devicePixelRatio||1)
+  canvas.style.width=w+'px';canvas.style.height=h+'px'
+  canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
+  const ctx=canvas.getContext('2d')
+  const H=h*W/w
+  ctx.scale(canvas.width/W,canvas.height/H)
+  game.setScreen(ctx,H,W)
+}
+fit()
+const img=new Image();img.onload=()=>game.image(img);img.src='/lake.jpg'
+const court=new Image();court.onload=()=>game.court(court);court.src='/court.png'
+window.addEventListener('resize',fit)
+window.addEventListener('orientationchange',()=>setTimeout(fit,160))
+window.addEventListener('pageshow',fit)
+function point(e,act){
+  const r=canvas.getBoundingClientRect(),scale=game.u.width/r.width
+  game[act]((e.clientX-r.left)*scale,(e.clientY-r.top)*scale)
+}
+canvas.onpointerdown=e=>{
+  if(e.isPrimary===false)return
+  try{if(canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId)}catch(_){}
+  point(e,'down')
+}
+canvas.onpointermove=e=>point(e,'drag')
+canvas.onpointerup=game.up
+canvas.onpointercancel=game.cancel
+canvas.onwheel=e=>{
+  if(game.u.panel!=='log')return
+  e.preventDefault()
+  const {step,rows}=game.u.logMetrics
+  const unit=e.deltaMode===2?rows*step:e.deltaMode===1?step:game.u.width/canvas.getBoundingClientRect().width
+  game.scrollLog(e.deltaY*unit)
+}
+if(!window.PointerEvent && canvas.addEventListener){
+  for(const [type,act] of [['touchstart','down'],['touchmove','drag'],['touchend','up'],['touchcancel','cancel']]){
+    canvas.addEventListener(type,e=>{
+      if(e.cancelable)e.preventDefault()
+      if(act==='up'||act==='cancel')game[act]()
+      else if(e.touches.length===1)point(e.touches[0],act)
+    },{passive:false})
+  }
+}
+document.addEventListener('visibilitychange',()=>document.hidden?game.hide():game.show())
+window.addEventListener('pageshow',e=>{if(e.persisted)game.show()})
+const roomCode=new URLSearchParams(location.search).get('room')
+const inviteKey=new URLSearchParams((location.hash||'').slice(1)).get('invite')
+if(/^[1-9]\d{5}$/.test(roomCode)&&/^[a-f0-9]{36}$/.test(inviteKey))save('ticket_'+roomCode,inviteKey)
+if(/^[1-9]\d{5}$/.test(roomCode))dialog('join',roomCode).then(c=>{if(c)game.join(c)})
+else if(read('code'))game.join(read('code'))

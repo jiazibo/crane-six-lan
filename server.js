@@ -1,0 +1,155 @@
+'use strict'
+const fs=require('node:fs'), path=require('node:path'), http=require('node:http')
+const crypto=require('node:crypto')
+const {WebSocketServer}=require('./vendor/ws')
+
+const R=require('./room')
+const rng=()=>crypto.randomInt(0x100000000)/0x100000000
+const load=f=>fs.readFileSync(path.join(__dirname,f))
+const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller']
+function bundle(){
+  return "const factories={},loaded={};function require(id){if(!loaded[id]){const m={};factories[id](m,require);loaded[id]=m.exports}return loaded[id]}\n"+
+    [...scripts,...fs.readdirSync(path.join(__dirname,'vendor/QRCode')).filter(f=>f.endsWith('.js')).map(f=>f.slice(0,-3))].map(id=>"factories['./"+id+"']=function(module,require){\n"+load((scripts.includes(id)?'':'vendor/QRCode/')+id+'.js')+"\n}").join('\n')+'\n'+ "const QR=require('./index');"+qr.toString()+"\n"+load('client.js')
+}
+function qr(text){
+  const q=new QR(-1,0);q.addData(text);q.make()
+  let shape=''
+  for(let y=0;y<q.moduleCount;y++)for(let x=0;x<q.moduleCount;x++)if(q.isDark(y,x))shape+='M'+(x+4)+' '+(y+4)+'h1v1h-1Z'
+  const s=q.moduleCount+8
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="444" height="444" viewBox="0 0 '+s+' '+s+'" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path fill="#082924" d="'+shape+'"/></svg>'
+}
+function makeHub(report=()=>{},password=null){
+  const rooms=new Map(), clients=new Set()
+  const newCode=()=>String(crypto.randomInt(100000,1000000))
+  let primary=newCode()
+  function view(r,id,now) {return {...R.view(r,id,now),names:r.names}}
+  function send(c,data){if(c.readyState===1)c.send(JSON.stringify(data))}
+  function broadcast(r,exclude,now){
+    for(const c of clients)if(c!==exclude && c.code===r.code && r.users.includes(c.uid))
+      send(c,{event:'update',room:view(r,c.uid,now)})
+  }
+  function handle(c,m,now=Date.now()){
+    if(!m || !/^[a-f0-9]{32}$/.test(m.uid) || typeof m.uid!=='string')throw Error('请刷新页面')
+    if(c.uid && c.uid!==m.uid)throw Error('请重新连接')
+    c.uid=m.uid
+    const name=Array.from(String(m.name||'').trim().replace(/[\s\u0000-\u001f<>]/g,'')).slice(0,4).join('')
+    if(password!==null){
+      if(m.action==='create'){
+        if(!password)throw Error('请先在云平台配置开房口令')
+        if(m.password!==password)throw Error('开房口令有误')
+      }else{
+        const existing=rooms.get(m.code)
+        if(!existing)throw Error('找不到这个房间，请重新开房')
+        if(!existing.ticket||m.ticket!==existing.ticket)throw Error('请打开该房间的完整邀请链接')
+      }
+    }
+    if(m.action==='create'||(m.action==='join' && m.code===primary && !rooms.has(primary))){
+      if(rooms.size>=64)throw Error('房间已满')
+      let code=primary
+      if(m.action==='create') do{code=newCode()}while(code===primary||rooms.has(code))
+      const r=R.create(c.uid,code,now)
+      if(password!==null)r.ticket=crypto.randomBytes(18).toString('hex')
+      r.names=[name,'','','','','']
+      rooms.set(code,r);c.code=code
+      return {...view(r,c.uid,now),ticket:r.ticket}
+    }
+    const r=rooms.get(m.code)
+    if(!r)throw Error('找不到这个房间')
+    const old=r.users.indexOf(c.uid)
+    let changed=false
+    if(m.action==='seat'){
+      if(old<0 || r.state!=='waiting'||!Number.isInteger(m.seat)||m.seat<0||m.seat>5||r.users[m.seat])throw Error('该座位不可选')
+      r.users[old]=null;r.users[m.seat]=c.uid
+      r.names[m.seat]=r.names[old];r.names[old]=''
+      if(r.host===old)r.host=m.seat
+      changed=true;r.rev++
+    }else {
+      changed=R.dispatch(r,c.uid,m,now,rng)
+      if(m.action==='join' && old<0)r.names[r.users.indexOf(c.uid)]=name
+    }
+    c.code=r.code
+    if(m.action==='leave'){
+      r.names[old]='';c.code=null
+      if(r.state==='closed'){rooms.delete(r.code);if(r.code===primary)primary=newCode()}
+      else broadcast(r,c,now)
+      return {left:true}
+    }
+    if(changed)broadcast(r,c,now)
+    return view(r,c.uid,now)
+  }
+  function attach(c){
+    clients.add(c);c.alive=true
+    c.on('error',()=>c.terminate())
+    c.on('pong',()=>{c.alive=true})
+    c.on('close',()=>clients.delete(c))
+    c.on('message',raw=>{
+      let m
+      try {
+        m=JSON.parse(String(raw))
+        const room=handle(c,m)
+        send(c,{id:m.id,room})
+        if(m.action==='start') report('开局成功，真人 '+room.seated.filter(Boolean).length+' 位，电脑 '+room.seated.filter(x=>!x).length+' 位')
+      }catch(e){
+        const error=/^[\u4e00-\u9fff]/.test(e.message)?e.message:'操作无效'
+        if(m && m.action==='start') report('开局失败，'+error)
+        send(c,{id:m&&m.id,error})
+      }
+    })
+  }
+  function tick(now=Date.now()){
+    for(const [code,r] of rooms){
+      if(r.expires<now){rooms.delete(code);if(code===primary)primary=newCode();continue}
+      if(r.state==='playing' && r.deadline<=now && [...clients].some(c=>c.code===code&&r.users.includes(c.uid))){
+        R.move(r,R.bot(r.game),now);r.rev++;r.expires=now+14400000;broadcast(r,null,now)
+      }
+    }
+  }
+  function ping(){
+    for(const c of clients) {
+      if(!c.alive){c.terminate();continue}
+      c.alive=false;c.ping()
+    }
+  }
+  return {attach,tick,ping,handle,get primary(){return primary},status:()=>{const r=rooms.get(primary);return {code:primary,seated:r?r.users.map(Boolean):Array(6).fill(false),count:r?r.users.filter(Boolean).length:0,state:r?r.state:'waiting'}}}
+}
+function makeServer(password=process.env.TABLE_PASSWORD||''){
+  if(password.length<12||password.length>128||password.trim()!==password){
+    console.warn('TABLE_PASSWORD 须为 12 到 128 字符且两端无空格，当前仅开放单机练习。')
+    password=''
+  }
+  const hub=makeHub(msg=>console.info(msg),password)
+  const routes=new Map([
+    ['/', ['text/html; charset=utf-8',load('index.html')]],
+    ['/healthz',['text/plain','ok']],
+    ['/lake.jpg',['image/jpeg',load('lake.jpg')]],
+    ['/court.png',['image/png',load('court.png')]],
+    ['/game.js',['text/javascript; charset=utf-8',Buffer.from(bundle())]]
+  ])
+  const server=http.createServer((req,res)=>{
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Referrer-Policy','no-referrer')
+    res.setHeader('X-Robots-Tag','noindex, nofollow')
+    const route=routes.get(req.url.split('?')[0])
+    if(!route||!['GET','HEAD'].includes(req.method)){res.writeHead(404);res.end();return}
+    res.setHeader('Cache-Control',route[0].startsWith('image/')?'public, max-age=86400':'no-store')
+    res.writeHead(200,{'Content-Type':route[0]});res.end(req.method==='GET'?route[1]:undefined)
+  })
+  const ws=new WebSocketServer({noServer:true,maxPayload:4096,perMessageDeflate:false})
+  server.on('upgrade',(req,socket,head)=>{
+    const host=req.headers.host
+    const local=/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)
+    const origin=(local?'http://':'https://')+host
+    if(req.url!=='/socket'||!host||req.headers.origin!==origin||ws.clients.size>=64)return socket.destroy()
+    ws.handleUpgrade(req,socket,head,c=>hub.attach(c))
+  })
+  server.once('listening',()=>{
+    const clock=setInterval(()=>hub.tick(),200),heartbeat=setInterval(hub.ping,20000)
+    server.once('close',()=>{clearInterval(clock);clearInterval(heartbeat)})
+  })
+  return {server,hub}
+}
+if(require.main===module){
+  const port=Number(process.env.PORT||3000)
+  makeServer().server.listen(port,'0.0.0.0',()=>console.info('六人掼蛋已启动，端口 '+port))
+}
+module.exports={makeHub,makeServer,bundle}

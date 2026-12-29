@@ -1,0 +1,619 @@
+const C=require('./cards')
+const A=require('./arrange')
+const tags=new WeakMap()
+function groupLabel(ids,level){
+  const entry=tags.get(ids)
+  if(entry && entry.level===level)return entry.text
+  const text=A.label(ids,level)
+  tags.set(ids,{level,text})
+  return text
+}
+const T=require('./tribute')
+const S=require('./score')
+const cream='#fff3d4',gold='#f3ce86',muted='#b8d6c8',ink='#102e29',dark='#052e29'
+const tones=['#85ebd5','#ffad8b'], teams=['青队','朱队']
+const names=['松风','白露','青岚','云舟','竹影','明月']
+// Team identity is relative to the viewer, regardless of the seat's team colour.
+const ally={label:'队友',fill:'#94ffe5',ink:'#003932',edge:'#72ead3',body:'#073c39'}
+const rival={label:'对手',fill:'#8a263c',ink:'#fffaf3',edge:'#ff9e99',body:'#321c2a'}
+const self={label:'自己',fill:gold,ink,edge:gold,body:'#423526'}
+const places=['头游','二游','三游','四游','五游','末游']
+function paint(ui,ctx,H,image,W=390) {
+  const wide=W>H,mid=W/2
+  ui.hits=[]
+  function hit(x,y,w,h,act,arg) {ui.hits.push({x,y,w,h,act,arg})}
+  function rect(x,y,w,h,r,fill,border,width=1) {
+    r=Math.min(r,w/2,h/2)
+    ctx.beginPath();ctx.moveTo(x+r,y)
+    ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r)
+    ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()
+    if(fill){ctx.fillStyle=fill;ctx.fill()}
+    if(border){ctx.lineWidth=width;ctx.strokeStyle=border;ctx.stroke()}
+  }
+  function text(s,x,y,size=14,color=cream,weight=500,align='center',serif=false) {
+    ctx.font=(weight>=600?'bold':'normal')+' '+size+'px '+(serif?'"Songti SC","STSong",serif':'-apple-system,"PingFang SC","Hiragino Sans GB","Heiti SC",sans-serif')
+    ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillStyle=color
+    ctx.fillText(String(s),x,y)
+  }
+  function gradient(y,h,a,b) {
+    const g=ctx.createLinearGradient(0,y,0,y+h);g.addColorStop(0,a);g.addColorStop(1,b);return g
+  }
+  function line(y,x=20,x2=370,color='#bbd9b731') {rect(x,y,x2-x,1,0,color)}
+  function button(x,y,w,h,label,act,type='plain',arg,sz=16) {
+    const bright=type==='gold',red=type==='red',off=type==='off'
+    const color=bright?gradient(y,h,'#ffe7af','#e8b366'):red?'#bf472d':off?'#174840':'#134b42'
+    rect(x,y+3,w,h,12,'#001b1866')
+    rect(x,y,w,h,12,color,bright?'#ffedc1':red?'#f29965':off?'#25544d':'#8ab4a183')
+    text(label,x+w/2,y+h/2+1,sz,bright?ink:off?'#82a79c':cream,650)
+    if(!off)hit(x,y,w,h,act,arg)
+  }
+  function link(label,x,y,act,color=gold,width=75) {
+    text(label,x,y,14,color,550);hit(x-width/2,y-18,width,36,act)
+  }
+  const card=require('./deck')(ctx,rect,text,ui.court)
+  const v=ui.v,g=v&&v.game,me=v?v.me:0
+  function name(i) {return i===me?'我':(v&&v.seated[i]?((v.names&&v.names[i])||'玩家'+(i+1)):names[i])}
+  function backdrop(home) {
+    rect(0,0,W,H,0,gradient(0,H,'#06312c','#041e1d'))
+    if(wide && image){
+      const w=home?W*.51:W,h=w*image.height/image.width
+      ctx.save();ctx.globalAlpha=home?1:.11
+      ctx.drawImage(image,0,home?0:(H-h)*.46,w,h)
+      ctx.restore()
+      if(home){
+        const shade=ctx.createLinearGradient(w*.77,0,w,0)
+        shade.addColorStop(0,'#06292500');shade.addColorStop(1,'#052825')
+        rect(0,0,w,H,0,shade)
+        rect(w-1,0,W-w+1,H,0,gradient(0,H,'#052825','#041e1d'))
+      }
+      return
+    }
+    if(image) {
+      const h=home?Math.min(H*1.04,760):H
+      const w=Math.max(390,h*image.width/image.height)
+      ctx.save();ctx.globalAlpha=home?1:.11
+      ctx.drawImage(image,(390-w)/2,0,w,h);ctx.restore()
+      if(home) rect(0,h*.55,390,H-h*.55,0,gradient(h*.55,h*.29,'rgba(0,32,27,0)','#031f1c'))
+    }
+  }
+  function wideHome(){
+    const x=W*.745,y=H/2,left=x-149
+    text('云  鹤  牌  社',W*.24,H*.105,15,gold,700,'center',true)
+    text('六人掼蛋',W*.24+1,H*.238+2,42,ink,800,'center',true)
+    text('六人掼蛋',W*.24,H*.238,42,cream,800,'center',true)
+    text('三副牌   ◆   交叉组队   ◆   每人 27 张',x,y-123,15,gold,600)
+    const resume=ui.saved && !(ui.saved.result && ui.saved.result.cleared)
+    if(ui.online){
+      button(left,y-87,298,48,'创建房间','create','gold')
+      button(left,y-27,298,48,'加入房间','join')
+      button(left,y+33,298,48,resume?'继续练习':'单机练习','practice')
+    }else{
+      button(left,y-65,298,54,resume?'继续练习':'开始练习','practice','gold',null,19)
+      text('单机对局  ·  和五位电脑牌友一起玩',x,y+28,15,muted)
+    }
+    const links=[['玩法规则','rules'],['计分说明','score']]
+    if(resume)links.push(['重新发牌','reset'])
+    if(ui.code && ui.online)links.push(['返回好友房','resume'])
+    links.forEach(([title,act],i)=>link(title,x-166+332*(i+.5)/links.length,y+123,act,gold,80))
+  }
+  function wideLobby(){
+    const n=v.seated.filter(Boolean).length,left=W*.224,right=W*.714
+    const y=H/2+18
+    text('房 间 号',left,y-112,15,muted)
+    text(v.code.split('').join(' '),left,y-71,32,gold,700)
+    button(left-99,y-35,198,41,'显示邀请二维码','copy','plain',null,15)
+    text('已入座 '+n+' / 6  ·  开局后不能加入',left,y+37,14,muted)
+    if(me===v.host)button(left-134,y+66,268,51,ui.starting?'正在发牌…':n===6?'六人到齐 · 开始对局':'补 '+(6-n)+' 位电脑 · 开始对局','start','gold')
+    else text('等待房主开局',left,y+93,17,gold)
+    for(let t=0;t<2;t++){
+      const x=right+(t?94:-94)
+      text(teams[t]+(me%2===t?' · 我方':' · 对手'),x,y-106,18,tones[t],700)
+      for(let j=0;j<3;j++){
+        const i=2*j+t,top=y-75+j*62
+        rect(x-87,top,174,51,10,i===me?'#24584b':'#103f39',i===me?gold:'#adcdb54f')
+        if(!v.seated[i])hit(x-87,top,174,51,'seat',i)
+        text((i+1)+'号',x-65,top+26,13,tones[t],700)
+        text(v.seated[i]?name(i)+(v.host===i?' · 房主':''):'空座 · 可选',x+18,top+26,14,v.seated[i]?cream:muted)
+      }
+    }
+  }
+  function wideResult(a){
+    const x=W*.247,y=H/2+21,r=W*.741
+    text(a.winner<0?'平局':teams[a.winner]+(a.cleared?'通关':'胜出'),x,y-95,30,gold,700,'center',true)
+    text('青队  '+a.scores[0]+'   ∶   '+a.scores[1]+'  朱队',x,y-45,20,cream,650)
+    const outcome=a.change===0?'未过关，保留 A':'升 '+a.up+' 级'
+    text(a.winner<0?'双方不升级，打头游队原级 '+C.faces[a.next]:a.cleared?'打 A 获胜，比赛结束':'分差 '+a.gap+' · '+outcome,x,y-2,15,gold)
+    if(!a.cleared && a.winner>=0)text('下局打 '+C.faces[a.next],x,y+27,15,cream)
+    if(me===v.host)button(x-124,y+64,248,48,a.cleared?'再开一场':'下一局','next','gold')
+    else text('等待房主开始下一局',x,y+87,17,gold)
+    g.finish.forEach((i,j)=>{
+      const b=y-139+j*47
+      rect(r-165,b,330,41,10,i===me?'#24584b':'#103f39',i===me?gold:null)
+      text(places[j],r-133,b+21,14,cream,600)
+      text(name(i)+(v.seated[i]?'':' · 电脑'),r-46,b+21,14,tones[i%2],700)
+      text(teams[i%2]+' · '+side(i).label,r+47,b+21,13,side(i).edge,650)
+      text('+'+S.points[j]+' 分',r+115,b+21,16,gold,600)
+    })
+  }
+  function widePanel(title,lines){
+    const w=Math.min(764,W-30),x=mid-w/2
+    const rows=Math.ceil(lines.length/2),h=Math.max(210,rows*28+121),y=(H-h)/2
+    rect(x,y,w,h,20,'#0b4038','#cfac6e')
+    text(title,mid,y+29,21,gold,700,'center',true)
+    if(lines.length>1)rect(mid,y+52,1,h-126,0,'#9dcab641')
+    lines.forEach((s,i)=>text(s,x+18+(i>=rows?w/2:0),y+65+i%rows*28,14,cream,500,'left'))
+    const by=y+h-57
+    button(mid-184,by,174,42,ui.panel==='rules'?'计分与进贡':'玩法规则',ui.panel==='rules'?'score':'rules')
+    button(mid+10,by,174,42,'知道了','close','gold')
+  }
+  function home() {
+    if(wide)return wideHome()
+    const art=Math.min(H*1.04,760)
+    const y=art*.106
+    text('云  鹤  牌  社',195,y-36,13,gold,600,'center',true)
+    line(y-36,88,133,'#d6b679');line(y-36,257,302,'#d6b679')
+    text('六人掼蛋',196,y+6,46,'#132b25',850,'center',true)
+    text('六人掼蛋',195,y+4,46,cream,850,'center',true)
+    const b=H-Math.min(194,H*.288)
+    text('三副牌     ◆     交叉组队     ◆     每人 27 张',195,b-27,14,cream,550)
+    const resume=ui.saved && !(ui.saved.result && ui.saved.result.cleared)
+    if(ui.online) {
+      button(36,b,153,50,'创建房间','create','gold')
+      button(201,b,153,50,'加入房间','join')
+      button(36,b+62,318,46,resume?'继续练习':'单机练习','practice')
+    } else {
+      button(36,b,318,52,resume?'继续练习':'开始练习','practice','gold',null,19)
+      text('单机对局  ·  和五位电脑牌友一起玩',195,b+79,14,muted)
+    }
+    const foot=b+Math.min(138,H-b-26)
+    const links=[['玩法规则','rules'],['计分说明','score']]
+    if(resume)links.push(['重新发牌','reset'])
+    if(ui.code && ui.online)links.push(['返回好友房','resume'])
+    links.forEach(([title,act],i)=>link(title,18+354*(i+.5)/links.length,foot,act))
+  }
+  function header(title) {
+    link('‹  返回',42,26,'back',cream)
+    text(title,mid,26,17,cream,650)
+    if(v.state==='finished')link('牌谱',W-98,26,'log',gold,54)
+    link('规则',W-39,26,'rules',gold,54)
+    line(51,20,W-20)
+  }
+  function lobby() {
+    header('好友房')
+    if(wide)return wideLobby()
+    text('房 间 号',195,H*.15,14,muted)
+    text(v.code.split('').join(' '),195,H*.15+40,36,gold,700)
+    link('显示邀请二维码',195,H*.15+82,'copy',gold,158)
+    const n=v.seated.filter(Boolean).length
+    for(let t=0;t<2;t++) {
+      const x=24+t*178
+      text(teams[t]+(me%2===t?' · 我方':' · 对手'),x+82,H*.37,18,tones[t],700)
+      for(let j=0;j<3;j++){
+        const i=j*2+t,y=H*.37+24+j*60
+        rect(x,y,164,48,10,'#13483f','#adcdb52e')
+        if(!v.seated[i])hit(x,y,164,48,'seat',i)
+        text((i+1)+'号',x+24,y+24,13,tones[t],600)
+        text(v.seated[i]?name(i)+(v.host===i?' · 房主':'') : '空座 · 可选',x+98,y+24,13,v.seated[i]?cream:muted)
+      }
+    }
+    text('已入座 '+n+' / 6   ·   开局后不能中途加入',195,H-125,14,muted)
+    if(me===v.host)button(32,H-99,326,50,ui.starting?'正在发牌…':n===6?'六人到齐 · 开始对局':'补 '+(6-n)+' 位电脑 · 开始对局','start','gold')
+    else text('等待房主开局',195,H-70,18,gold)
+  }
+  function hand(own,base,level) {
+    const groups=ui.layout?ui.layout.groups:[]
+    const palette=['#145f56','#984335','#38567e','#644572','#78541f','#1c556e']
+    const width=56
+    const index=own.map(id=>groups.findIndex(ids=>ids.includes(id)))
+    // Prefer a group boundary between the two rows without making the cards too narrow.
+    let split=own.length
+    if(!wide && own.length>14){
+      split=Math.ceil(own.length/2)
+      for(let j=own.length-14;j<=14;j++){
+        if(index[j]===-1 || index[j]!==index[j-1]){
+          if((index[split]>=0 && index[split]===index[split-1]) ||
+            Math.abs(2*j-own.length)<Math.abs(2*split-own.length))split=j
+        }
+      }
+    }
+    const rows=wide || own.length<=14?[own]:[own.slice(0,split),own.slice(split)]
+    rows.forEach((row,idx)=>{
+      const keys=idx?index.slice(split):index.slice(0,split)
+      const gaps=keys.map((k,i)=>i>0 && k!==keys[i-1]?4:0)
+      const space=gaps.reduce((a,b)=>a+b,0)
+      const gap=Math.min(width+3,(W-width-20-space)/Math.max(1,row.length-1))
+      let x=(W-width-(row.length-1)*gap-space)/2
+      const y=wide?base:base+idx*88+(rows.length===1?41:0)
+      const strips=[]
+      row.forEach((c,j)=>{
+        x+=gaps[j]
+        const selected=ui.chosen.includes(c),b=y-(selected?13:0)
+        const visible=j===row.length-1?width:Math.min(width,gap)
+        card(c,x,b,width,84,selected,level,false,visible,keys[j]>=0)
+        hit(x,b,width,84,'card',c)
+        Object.assign(ui.hits[ui.hits.length-1],{row:y,visible})
+        const k=keys[j]
+        if(k>=0){
+          const last=strips[strips.length-1]
+          if(last && last.k===k && last.y===b)last.w=x+visible-last.x
+          else strips.push({k,x,y:b,w:visible})
+        }
+        x+=gap
+      })
+      for(const s of strips){
+        const color=palette[s.k%palette.length]
+        const label=groupLabel(groups[s.k],level)
+        const size=Math.min(11,Math.floor((s.w-5)/label.length))
+        if(size>=9){
+          rect(s.x+1,s.y-8,s.w-2,14,5,color,'#fff4d9',.8)
+          text(label,s.x+s.w/2,s.y-1,size,'#fffdf1',700)
+        }else rect(s.x+1,s.y-3,s.w-2,7,3,color,'#fff4d9',.7)
+        hit(s.x,s.y-10,s.w,17,'pickGroup',s.k)
+      }
+    })
+    if(ui.drop){
+      const {x,y}=ui.drop
+      rect(x-2,y-10,4,84,2,'#ffad36','#442906')
+      rect(x-5,y-12,10,7,3,'#ffcf6b')
+    }
+  }
+  function side(i){
+    return i===me?self:i%2===me%2?ally:rival
+  }
+  function playerName(i){
+    return (i+1)+'号 '+name(i)
+  }
+  // Shield with a check, or crossed swords. Canvas paths stay legible without emoji fonts.
+  function insignia(role,x,y,size){
+    if(role===self)return
+    ctx.save()
+    ctx.transform(size/20,0,0,size/20,x-size/2,y-size/2)
+    ctx.fillStyle=role.ink
+    ctx.beginPath()
+    if(role===ally){
+      ctx.moveTo(10,0);ctx.lineTo(19,3);ctx.lineTo(19,9)
+      ctx.quadraticCurveTo(18,16,10,20);ctx.quadraticCurveTo(2,16,1,9)
+      ctx.lineTo(1,3);ctx.closePath();ctx.fill()
+      ctx.beginPath();ctx.moveTo(5.5,9);ctx.lineTo(9,12.5);ctx.lineTo(15,6)
+      ctx.strokeStyle=role.fill;ctx.lineWidth=2.4;ctx.stroke()
+    }else{
+      for(const d of [1,-1]){
+        ctx.beginPath()
+        const point=(x,y)=>ctx.lineTo(d===1?x:20-x,y)
+        ctx.moveTo(d===1?0:20,0)
+        point(5,1);point(14,11);point(16,9);point(18,11);point(16,13)
+        point(20,17);point(17,20);point(13,16);point(11,18);point(9,16)
+        point(11,14);point(1,5);ctx.closePath();ctx.fill()
+      }
+    }
+    ctx.restore()
+  }
+  function sideBadge(role,x,y,w,h,stack=false){
+    const radius=role===rival?4:stack?10:h/2
+    rect(x-w/2,y-h/2,w,h,radius,role.fill,role===rival?role.edge:null,1)
+    if(role===self)return text(role.label,x,y,14,role.ink,700)
+    insignia(role,stack?x:x-16,stack?y-8:y,stack?17:14)
+    text(role.label,stack?x:x+8,stack?y+10:y+.5,14,role.ink,750)
+  }
+  function playButton(x,y,w,h){
+    const n=ui.chosen.length
+    const warn=n && g.top && side(g.top.seat)===ally && C.identify(ui.chosen,g.level,g.top)
+    const label=warn?'压队友 · '+n+' 张':'出牌'+(n?'  '+n:'')
+    button(x,y,w,h,label,'play',!n?'off':warn?'red':'gold')
+  }
+  function clockBadge(x,y,w,h){
+    const self=g.turn===me,auto=!v.seated[g.turn] || (self && ui.fast)
+    const urgent=!auto && ui.seconds<=5
+    const label=auto?(self?'托管中':'思考中'):ui.seconds?ui.seconds+' 秒':'超时'
+    rect(x-w/2,y-h/2,w,h,h/2,urgent?'#bc3723':gold)
+    text(label,x,y,self?14:12,urgent?'#fff':ink,750)
+    if(!auto && ui.seconds){
+      const fraction=Math.min(1,ui.seconds*1000/(v.turnMs||60000))
+      rect(x-w*.38,y+h/2-3,w*.76*fraction,2,1,urgent?'#ffe2bc':'#946017')
+    }
+  }
+  function myStatus(x,y){
+    if(g.turn===me)return clockBadge(x,y,78,20)
+    const fin=g.finish.indexOf(me)
+    const status=fin>=0?places[fin]:g.top && g.top.seat===me?'我已出牌':
+      g.last[me]==='过'?'我已过牌':'等待出牌'
+    text(status,x,y,12,cream,600)
+  }
+  function tableSeat(i,x,y){
+    const role=side(i),active=g.turn===i,owner=g.top && g.top.seat===i
+    const fin=g.finish.indexOf(i),a=ui.motion && ui.motion.seat===i?ui.motion:null
+    const count=fin>=0?places[fin]:g.counts[i]+(wide?'张':' 张')
+    const passed=(a && a.pass) || g.last[i]==='过'
+    const border=active?gold:owner?role.edge:role.edge+'66'
+    const bw=wide?142:66,bh=wide?46:66,top=y-(wide?23:27)
+    if(a){
+      const d=2+5*a.progress
+      ctx.save();ctx.globalAlpha=1-a.progress
+      rect(x-bw/2-d,top-d,bw+2*d,bh+2*d,11+d,null,role.edge,2)
+      ctx.restore()
+    }
+    rect(x-bw/2,top,bw,bh,11,role.body,border,active||owner?2:1)
+    if(wide){
+      sideBadge(role,x-47,y,40,40,true)
+      text(playerName(i),x-20,y-9,13,cream,700,'left')
+      if(!v.seated[i])text('电脑',x+63,y-9,11,muted,550,'right')
+      text(count,x-20,y+11,13,active?gold:cream,650,'left')
+      if(active)clockBadge(x+40,y+10,49,19)
+      else if(owner || passed)text(owner?'已出牌':'过牌',x+62,y+11,12,owner?role.edge:muted,600,'right')
+    }else{
+      sideBadge(role,x,y-26,62,21)
+      text(name(i),x,y-5,13,cream,700)
+      text((i+1)+'号',v.seated[i]?x:x-13,y+11,11,muted,550)
+      if(!v.seated[i])text('电脑',x+11,y+11,11,muted,550)
+      text(count,x,y+28,14,active?gold:cream,700)
+      if(active)clockBadge(x,y+52,54,21)
+      else if(owner || passed)text(owner?'已出牌':'过牌',x,y+51,12,owner?role.edge:muted,650)
+    }
+  }
+  function wideBoard(online){
+    const bottom=H-163
+    link('‹ 大厅',39,19,'back',cream,68)
+    text((online?'房 '+v.code:'单机练习')+' · 第'+v.round+'局',78,19,14,cream,600,'left')
+    text('青队 '+C.faces[v.levels[0]],mid-87,19,14,tones[0],650)
+    text('打 '+C.faces[g.level]+' · ♥'+C.faces[g.level]+' 配',mid,19,14,gold,650)
+    text('朱队 '+C.faces[v.levels[1]],mid+87,19,14,tones[1],650)
+    link('牌谱',W-104,19,'log',gold,54);link('规则',W-40,19,'rules',gold,54)
+    rect(10,38,W-20,bottom-38,23,'#0b574c82','#adcb9547')
+    rect(15,43,W-30,bottom-48,19,null,'#adcb9527')
+  }
+  function wideActions(mine,pending,online){
+    const y=H-156,h=37
+    text(teams[me%2]+' · '+g.hand.length+' 张',57,y+10,13,tones[me%2],650)
+    myStatus(57,y+29)
+    if(ui.editing){
+      const grouped=ui.layout.groups.some(ids=>ids.some(id=>ui.chosen.includes(id)))
+      button(109,y,80,h,'成组','group',ui.chosen.length>=2?'gold':'off',null,15)
+      button(197,y,80,h,'拆组','ungroup',grouped?'plain':'off',null,15)
+      button(285,y,80,h,'撤销','undo',ui.undo.length?'plain':'off',null,15)
+      button(373,y,90,h,'按点数','byRank','plain',null,15)
+      text(ui.drop?'松手移至金线':ui.chosen.length?'已选 '+ui.chosen.length+' 张':'拖动可换位',(463+W-116)/2,y+19,13,muted)
+      button(W-116,y,101,h,'完成','done','gold')
+      return
+    }
+    const arrange=ui.layout && !ui.fast && g.hand.length>1
+    if(arrange){
+      button(109,y,90,h,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,14)
+      button(207,y,90,h,'手动理牌','edit','plain',null,14)
+    }
+    link(ui.fast?'取消托管':'托管',arrange?334:161,y+19,'auto',ui.fast?gold:muted,arrange?60:88)
+    if(pending && mine && !ui.fast){
+      button(W-318,y,96,h,'推荐','hint')
+      button(W-212,y,197,h,g.tribute.phase==='choose'?'确认选贡':'确认还贡','play',ui.chosen.length?'gold':'off')
+    }else if(mine && !ui.fast){
+      button(W-324,y,79,h,'过牌','pass',g.top?'plain':'off')
+      button(W-236,y,79,h,'提示','hint')
+      playButton(W-148,y,133,h)
+    }else if(ui.chosen.length)link('取消选牌',W-81,y+19,'clear',gold,100)
+    else if(!online)link(ui.speed?'恢复常速':'加快节奏',W-81,y+19,'speed',muted,110)
+  }
+  function position(i){
+    const d=(i-me+6)%6
+    if(wide){
+      const x=[mid,86,W*.232,mid,W*.768,W-86][d]
+      const y=d===0?H-52:d===3?68:d===2||d===4?80:138+(H-382)*.55
+      return {x,y}
+    }
+    return {x:[195,41,116,195,274,349][d],y:d===0?H-139:d===1||d===5?130:94}
+  }
+  function playedCards(center) {
+    const {seat,kind}=g.top,ids=C.sort(g.top.ids,g.level)
+    const a=ui.motion
+    const p=a && !a.pass && a.seat===seat?Math.min(1,a.progress*1.42):1
+    const from=position(seat),ease=1-(1-p)**2
+    const arc=Math.sin(Math.PI*p)
+    const x=from.x+(mid-from.x)*ease,y=from.y+(center+6-from.y)*ease-arc*17
+    const role=side(seat)
+    rect(mid-111,center-54,222,28,12,role.body,role.edge,1.3)
+    sideBadge(role,mid-78,center-40,60,22)
+    text(playerName(seat),mid-3,center-40,13,cream,700)
+    rect(mid+42,center-49,1,18,0,role.edge+'99')
+    text(kind,mid+76,center-40,13,cream,700)
+    ctx.save()
+    ctx.translate(x,y)
+    ctx.rotate((from.x-mid)*.0014*(1-p))
+    const scale=.52+.48*ease+.08*arc
+    ctx.scale(scale,scale)
+    const gap=Math.min(37,294/Math.max(1,ids.length-1))
+    ids.forEach((c,i)=>{
+      const dx=(i-(ids.length-1)/2)*gap*(.06+.94*ease)
+      card(c,dx-17.5,-24.5,35,49,false,g.level,true,i===ids.length-1?35:Math.min(35,gap))
+    })
+    ctx.restore()
+  }
+  function seats() {
+    for(let d=1;d<=5;d++) {
+      const i=(me+d)%6,{x,y}=position(i)
+      tableSeat(i,x,y)
+    }
+  }
+  function table() {
+    const online=ui.mode==='cloud'
+    const base=wide?H-92:H-183,center=wide?(H-85)/2:(174+base-147)/2
+    const mine=g.turn===me
+    if(wide)wideBoard(online)
+    else{
+      link('‹  大厅',39,25,'back',cream,67)
+      text((online?'房 '+v.code:'单机练习')+'   ·   第 '+v.round+' 局',192,25,15,cream,650)
+      link('牌谱',308,25,'log',gold,48);link('规则',359,25,'rules',gold,48)
+      rect(12,48,366,base-106,24,'#0b574c82','#adcb9547')
+      rect(17,53,356,base-116,20,null,'#adcb9527')
+      text(teams[0]+' '+C.faces[v.levels[0]],68,base-82,14,tones[0],650)
+      text(teams[1]+' '+C.faces[v.levels[1]],322,base-82,14,tones[1],650)
+      text('本局打 '+C.faces[g.level]+'   ·   ♥'+C.faces[g.level]+' 逢人配',195,base-82,13,gold,650)
+    }
+    seats()
+    const pending=T.pending(g),t=g.tribute
+    if(pending) {
+      const pick=t.phase==='choose'
+      const fallback=mine && !pick && !g.hand.some(c=>C.value(c)<=8 && C.value(c)!==g.level)
+      text(name(g.turn)+(pick?'选贡 · 同点优先队友':fallback?'还贡 · 请选择最小牌':'还贡 · 选 10 及以下非级牌'),mid,center-40,14,cream,650)
+      t.offers.forEach((a,i)=>{
+        const x=mid-161+165*i, y=center-24
+        const focus=pick?ui.chosen[0]===a.card:t.index===i
+        rect(x,y,157,53,8,focus?'#376451':'#0c3832',focus?gold:'#87b4a9')
+        card(a.card,x+5,y+2,34,48,false,g.level,true)
+        text(side(a.from).label+' · '+name(a.from),x+96,y+16,13,side(a.from).edge,650)
+        text(pick?(i===0?'优先':'可选'):'给 '+name(a.to),x+96,y+37,13,gold)
+        if(mine && pick) hit(x,y,157,53,'offer',a.card)
+      })
+    } else if(g.top) {
+      playedCards(center)
+    } else {
+      const last=g.step && g.history.find(m=>m.ids.length)
+      text(t && !g.step ? (t.phase==='immune'?'三大王抗贡 · 头游先出':'还贡完成 · 大贡先出'):last?side(last.seat).label+'  '+playerName(last.seat)+' · 无人压牌':'◆',mid,center-30,15,gold)
+      text(mine?'你先出牌':name(g.turn)+' 先出牌',mid,center+3,22,cream,700,'center',true)
+    }
+    if(g.done){ui.hits=[];return}
+    if(wide){
+      wideActions(mine,pending,online)
+      hand(ui.layout?ui.layout.order:g.hand,base,g.level)
+      if(!g.hand.length)text('已出完手牌  ·  等待结算',mid,base+37,16,muted)
+      return
+    }
+    const canArrange=ui.layout && !ui.fast && g.hand.length>1
+    if(canArrange) {
+      text(teams[me%2]+' · '+g.hand.length+' 张',64,base-47,13,tones[me%2],650)
+      myStatus(64,base-29)
+      if(ui.editing) {
+        text(ui.drop?'松手移到金线处':ui.chosen.length?'已选 '+ui.chosen.length+' 张 · 可拖动':'点选成组，拖动换位',205,base-39,14,cream,550)
+        button(289,base-57,87,34,'完成','done','gold',null,15)
+      }else{
+        button(125,base-57,87,34,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,14)
+        button(219,base-57,87,34,'手动理牌','edit','plain',null,14)
+        link('托管',348,base-39,'auto',muted,62)
+      }
+    }else{
+      text('我 · '+teams[me%2]+'  '+g.hand.length+' 张',21,base-36,14,tones[me%2],650,'left')
+      myStatus(201,base-36)
+      link(ui.fast?'取消托管':'托管',339,base-36,'auto',ui.fast?gold:muted,75)
+    }
+    hand(ui.layout?ui.layout.order:g.hand,base,g.level)
+    if(!g.hand.length) text('已出完手牌  ·  等待结算',195,base+70,16,muted)
+    const y=base-147
+    if(ui.editing) {
+      const grouped=ui.layout.groups.some(ids=>ids.some(id=>ui.chosen.includes(id)))
+      button(23,y,78,41,'成组','group',ui.chosen.length>=2?'gold':'off',null,15)
+      button(110,y,78,41,'拆组','ungroup',grouped?'plain':'off',null,15)
+      button(197,y,78,41,'撤销','undo',ui.undo.length?'plain':'off',null,15)
+      button(284,y,83,41,'按点数','byRank','plain',null,15)
+    }else if(pending && mine && !ui.fast) {
+      button(44,y,104,43,'推荐','hint')
+      button(158,y,188,43,t.phase==='choose'?'确认选贡':'确认还贡','play',ui.chosen.length?'gold':'off')
+    } else if(mine && !ui.fast) {
+      button(31,y,80,43,'过牌','pass',g.top?'plain':'off')
+      button(120,y,80,43,'提示','hint')
+      playButton(209,y,150,43)
+    } else if(ui.chosen.length) link('取消选牌',195,y+20,'clear')
+    else if(!online)link(ui.speed?'恢复常速':'加快节奏',195,y+20,'speed',muted,110)
+  }
+  function result() {
+    const a=v.result
+    header('第 '+v.round+' 局结算')
+    if(wide)return wideResult(a)
+    text(a.winner<0?'平局':teams[a.winner]+(a.cleared?'通关':'胜出'),195,92,27,gold,700,'center',true)
+    text('青队  '+a.scores[0]+'    ∶    '+a.scores[1]+'  朱队',195,137,24,cream,650)
+    text(a.winner<0?'双方不升级，打头游队原级 '+C.faces[a.next]:a.cleared?'打 A 获胜，比赛结束':'分差 '+a.gap+'  ·  '+(a.change===0?'未过关，保留 A':a.after[a.winner]===12?'升至 A':'升 '+a.up+' 级')+'  ·  下局打 '+C.faces[a.next],195,174,15,gold)
+    const step=Math.min(58,(H-315)/6)
+    g.finish.forEach((i,j)=>{
+      const y=204+j*step
+      rect(24,y,342,step-5,8,i===me?'#236758':'#103f39')
+      text(places[j],60,y+step/2-2,15,cream,600)
+      text(name(i)+(v.seated[i]?'':' · 电脑'),144,y+step/2-2,14,tones[i%2],700)
+      text(teams[i%2]+' · '+side(i).label,236,y+step/2-2,13,side(i).edge,650)
+      text('+'+S.points[j]+' 分',319,y+step/2-2,16,gold,600)
+    })
+    if(me===v.host) button(34,H-86,322,50,a.cleared?'再开一场':'下一局','next','gold')
+    else text('等待房主开始下一局',195,H-60,17,gold)
+  }
+  function logCards(ids,x,y,available) {
+    const scale=.76,width=35*scale
+    const gap=Math.min(width+3,(available-width)/Math.max(1,ids.length-1))
+    ctx.save()
+    ctx.translate(x,y-49*scale/2)
+    ctx.scale(scale,scale)
+    ids.forEach((id,i)=>card(id,i*gap/scale,0,35,49,false,g.level,true,
+      i===ids.length-1?35:Math.min(35,gap/scale)))
+    ctx.restore()
+  }
+  function historyPanel() {
+    const w=Math.min(720,W-22),x=mid-w/2,right=x+w
+    const top=82,height=H-top-74,rows=Math.max(1,Math.floor(height/48)),step=height/rows
+    const count=g.history.length,limit=Math.max(0,count-rows)
+    // Keep the first hand visible when a rotation changes the page height.
+    if(ui.logOffset>0 && ui.logOffset===count-ui.logMetrics?.rows)ui.logOffset=limit
+    const offset=ui.logOffset=Math.max(0,Math.min(ui.logOffset,limit))
+    ui.logMetrics={rows,step}
+    rect(x,12,w,H-24,18,'#0b4038','#cfac6e')
+    text('本局牌谱',x+17,36,20,gold,700,'left',true)
+    text('第 '+v.round+' 局  ·  '+count+' 条',x+113,36,14,cream,550,'left')
+    link('关闭',right-37,36,'close',gold,62)
+    const note=count<g.step?'现有记录从第 '+(g.step-count+1)+' 手开始':limit?'最新在上 · 上下滑动翻看':'最新在上'
+    text(note,x+17,63,12,muted,500,'left')
+    const myTurn=v.state==='playing' && g.turn===me
+    const status=v.state==='finished'?'已结算':myTurn?'轮到你  '+ui.seconds+' 秒':name(g.turn)+' 行动中'
+    text(status,right-17,63,13,myTurn?gold:muted,600,'right')
+    line(top-1,x+13,right-13)
+    if(!count)text('还没有人出牌',mid,top+height/2,16,muted)
+    // Clip partial rows during a drag. Only draw the hands inside the viewport.
+    ctx.save()
+    ctx.beginPath();ctx.rect(x+6,top,w-12,height);ctx.clip()
+    const cardsX=x+(wide?250:138)
+    for(let i=Math.floor(offset);i<Math.min(count,Math.ceil(offset+rows));i++){
+      const m=g.history[i],y=top+(i-offset+.5)*step,pass=!m.ids.length
+      const role=side(m.seat)
+      if(m.seat===me)rect(x+9,y-step/2+1,w-21,step-2,6,'#1b584b')
+      text('#'+(g.step-i),x+30,y-10,12,i===0?gold:muted,600)
+      rect(x+13,y+1,34,17,role===rival?3:8,role.fill)
+      text(role.label,x+30,y+10,11,role.ink,700)
+      text(playerName(m.seat),x+54,y-(wide || pass?0:10),13,cream,650,'left')
+      if(pass)text('过牌',cardsX,y,14,'#9ebeb3',500,'left')
+      else {
+        text(m.kind,x+(wide?162:53),y+(wide?0:10),wide?14:12,cream,550,'left')
+        logCards(m.ids,cardsX,y,right-cardsX-18)
+      }
+      line(y+step/2-1,x+13,right-13,'#bbd9b720')
+    }
+    ctx.restore()
+    hit(x,top,w,height,'logList')
+    if(limit){
+      const bar=Math.max(22,height*rows/count)
+      rect(right-8,top,3,height,2,'#042e2a')
+      rect(right-8,top+(height-bar)*offset/limit,3,bar,2,'#91c8b1')
+    }
+    const bw=(w-48)/4,buttons=[['回最新','latest'],['上一页',-1],['下一页',1],['看开局','first']]
+    buttons.forEach(([label,target],i)=>{
+      const off=i<2?offset===0:offset===limit
+      button(x+12+(bw+8)*i,H-64,bw,40,label,'logPage',off?'off':'plain',target,14)
+    })
+  }
+  function panel(title,lines) {
+    rect(0,0,W,H,0,'#001711c9')
+    ui.hits=[]
+    if(wide)return widePanel(title,lines)
+    const h=Math.min(H-32,143+lines.length*30),y=(H-h)/2
+    rect(18,y,354,h,20,'#0b4038','#cfac6e')
+    text(title,195,y+36,22,gold,700,'center',true)
+    lines.forEach((s,i)=>text(s,39,y+79+i*29,14,cream,500,'left'))
+    button(43,y+h-68,146,44,ui.panel==='rules'?'计分与进贡':'玩法规则',ui.panel==='rules'?'score':'rules')
+    button(201,y+h-68,146,44,'知道了','close','gold')
+  }
+  backdrop(!v)
+  if(ui.panel==='log' && g)historyPanel()
+  else if(!v)home()
+  else if(v.state==='waiting')lobby()
+  else if(v.state==='finished' && !ui.motion)result()
+  else table()
+  if(ui.panel==='rules')panel('玩法规则',ui.rules)
+  if(ui.panel==='score')panel('计分与升级',ui.scoring)
+  if(ui.notice) {
+    const y=v && v.state==='playing' && !ui.panel?2:H*.42
+    rect(mid-180,y,360,wide?35:46,12,'#021915f5','#a89262')
+    text(ui.notice,mid,y+(wide?18:24),14,cream,600)
+  }
+}
+module.exports=paint
