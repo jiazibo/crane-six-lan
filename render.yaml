@@ -7,6 +7,3 @@ services:
     buildCommand: npm run build
     startCommand: node server.js
     healthCheckPath: /healthz
-    envVars:
-      - key: TABLE_PASSWORD
-        sync: false

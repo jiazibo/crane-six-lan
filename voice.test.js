@@ -4,7 +4,7 @@ const fs=require('node:fs'),vm=require('node:vm')
 const {EventEmitter}=require('node:events')
 const {makeHub}=require('./server')
 const voice=require('./voice')
-const samples=()=>Float32Array.from({length:512},(_,i)=>Math.sin(i*0.18)*0.25)
+const samples=()=>Float32Array.from({length:256},(_,i)=>Math.sin(i*0.18)*0.25)
 test('语音采集按 32 毫秒分帧，支持不同设备采样率，丢包后仍可独立解码',()=>{
   for(const rate of [44100,48000,16000]){
     let Worklet
@@ -14,14 +14,14 @@ test('语音采集按 32 毫秒分帧，支持不同设备采样率，丢包后�
     const capture=new Worklet(),frames=[]
     capture.port={postMessage:f=>frames.push(f)}
     for(let i=0;i<rate;i+=128)capture.process([[new Float32Array(Math.min(128,rate-i))]])
-    assert.equal(frames.length,31);assert.equal(frames[0].length,512)
+    assert.equal(frames.length,31);assert.equal(frames[0].length,256)
   }
-  const data=samples(),decoded=new Float32Array(512),state={last:0,index:0}
+  const data=samples(),decoded=new Float32Array(256),state={last:0,index:0}
   for(let i=0;i<12;i++)voice.encode(data,'123456',state)
   const packet=voice.encode(data,'123456',state)
-  assert.equal(packet.byteLength,264)
+  assert.equal(packet.byteLength,136)
   voice.decode(packet,decoded)
-  assert(decoded.reduce((v,x,i)=>v+(x-data[i])**2,0)/512<0.0002)
+  assert(decoded.reduce((v,x,i)=>v+(x-data[i])**2,0)/256<0.0002)
 })
 function table(){
   const hub=makeHub()
@@ -84,7 +84,7 @@ function browser(permission){
   class AudioContext{
     constructor(){this.state='running';this.currentTime=1;this.audioWorklet={addModule:async()=>{}}}
     createMediaStreamSource(){return node}
-    createBuffer(){return {duration:.032,getChannelData:()=>new Float32Array(512)}}
+    createBuffer(){return {duration:.032,getChannelData:()=>new Float32Array(256)}}
     createBufferSource(){return {...node,start:at=>played.push(at),stop(){}}}
     async close(){}
   }
@@ -104,16 +104,16 @@ test('默认不开麦，允许后连续传音，安静停发，独立禁听，�
     assert.equal(a.asked(),0);assert.equal(a.label.textContent,'开麦')
     await a.mic.onclick()
     assert.equal(a.asked(),1);assert.equal(a.label.textContent,'关麦')
-    a.capture(new Float32Array(512));assert.equal(typeof a.sent.at(-1),'string')
+    a.capture(new Float32Array(256));assert.equal(typeof a.sent.at(-1),'string')
     a.capture(samples());a.capture(samples())
     assert(a.controls.talking.has(1))
     const buf=a.sent.at(-1)
-    assert.equal(buf.byteLength,264)
+    assert.equal(buf.byteLength,136)
     a.controls.receive(buf);a.controls.receive(buf)
     assert(a.controls.talking.has(0));assert.equal(a.played.length,2)
     a.speaker.onclick();a.controls.receive(buf)
     assert.equal(a.played.length,2);assert(!a.controls.talking.has(0))
-    for(let i=0;i<30;i++)a.capture(new Float32Array(512))
+    for(let i=0;i<30;i++)a.capture(new Float32Array(256))
     assert.equal(a.sent.filter(x=>x.byteLength).length,14)
     await a.mic.onclick();assert.equal(a.stops(),1)
     await a.mic.onclick();a.controls.reset()

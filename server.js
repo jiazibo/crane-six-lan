@@ -6,7 +6,7 @@ const {WebSocketServer}=require('./vendor/ws')
 const R=require('./room')
 const rng=()=>crypto.randomInt(0x100000000)/0x100000000
 const load=f=>fs.readFileSync(path.join(__dirname,f))
-const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller','voice']
+const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller','voice','wire']
 function bundle(){
   return "const factories={},loaded={};function require(id){if(!loaded[id]){const m={};factories[id](m,require);loaded[id]=m.exports}return loaded[id]}\n"+
     [...scripts,...fs.readdirSync(path.join(__dirname,'vendor/QRCode')).filter(f=>f.endsWith('.js')).map(f=>f.slice(0,-3))].map(id=>"factories['./"+id+"']=function(module,require){\n"+load((scripts.includes(id)?'':'vendor/QRCode/')+id+'.js')+"\n}").join('\n')+'\n'+ "const QR=require('./index');"+qr.toString()+"\n"+load('client.js')
@@ -18,12 +18,16 @@ function qr(text){
   const s=q.moduleCount+8
   return '<svg xmlns="http://www.w3.org/2000/svg" width="444" height="444" viewBox="0 0 '+s+' '+s+'" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path fill="#082924" d="'+shape+'"/></svg>'
 }
-function makeHub(report=()=>{},password=null){
-  const rooms=new Map(), clients=new Set()
+function makeHub(report=()=>{},inviteOnly=false){
+  const rooms=new Map(), clients=new Set(), creations=new Map()
   const newCode=()=>String(crypto.randomInt(100000,1000000))
   let primary=newCode()
   function view(r,id,now) {return {...R.view(r,id,now),names:r.names}}
-  function send(c,data){if(c.readyState===1)c.send(JSON.stringify(data))}
+  function send(c,data){
+    if(c.readyState!==1)return
+    if(c.pack && data.room)data={...data,room:c.pack(data.room)}
+    c.send(JSON.stringify(data))
+  }
   function broadcast(r,exclude,now){
     for(const c of clients)if(c!==exclude && c.code===r.code && r.users.includes(c.uid))
       send(c,{event:'update',room:view(r,c.uid,now)})
@@ -33,22 +37,23 @@ function makeHub(report=()=>{},password=null){
     if(c.uid && c.uid!==m.uid)throw Error('请重新连接')
     c.uid=m.uid
     const name=Array.from(String(m.name||'').trim().replace(/[\s\u0000-\u001f<>]/g,'')).slice(0,4).join('')
-    if(password!==null){
-      if(m.action==='create'){
-        if(!password)throw Error('请先在云平台配置开房口令')
-        if(m.password!==password)throw Error('开房口令有误')
-      }else{
-        const existing=rooms.get(m.code)
-        if(!existing)throw Error('找不到这个房间，请重新开房')
-        if(!existing.ticket||m.ticket!==existing.ticket)throw Error('请打开该房间的完整邀请链接')
-      }
+    if(inviteOnly && m.action!=='create'){
+      const existing=rooms.get(m.code)
+      if(!existing)throw Error('找不到这个房间，请重新开房')
+      if(!existing.ticket||m.ticket!==existing.ticket)throw Error('请打开该房间的完整邀请链接')
     }
     if(m.action==='create'||(m.action==='join' && m.code===primary && !rooms.has(primary))){
       if(rooms.size>=64)throw Error('房间已满')
+      if(inviteOnly){
+        if(!name)throw Error('请输入昵称')
+        const recent=(creations.get(c.uid)||[]).filter(t=>now-t<60000)
+        if(recent.length>=6)throw Error('开房太频繁，请稍后再试')
+        creations.set(c.uid,[...recent,now])
+      }
       let code=primary
       if(m.action==='create') do{code=newCode()}while(code===primary||rooms.has(code))
       const r=R.create(c.uid,code,now)
-      if(password!==null)r.ticket=crypto.randomBytes(18).toString('hex')
+      if(inviteOnly)r.ticket=crypto.randomBytes(18).toString('hex')
       r.names=[name,'','','','','']
       rooms.set(code,r);c.audio=null;c.code=code
       return {...view(r,c.uid,now),ticket:r.ticket}
@@ -95,7 +100,7 @@ function makeHub(report=()=>{},password=null){
   }
   function relay(c,buf){
     const r=rooms.get(c.code),now=Date.now()
-    if(!r || r!==c.audio?.room || !c.audio.mic || r.expires<now || buf.length!==264 ||
+    if(!r || r!==c.audio?.room || !c.audio.mic || r.expires<now || buf.length!==136 ||
       buf.readUInt32BE(0)!==Number(c.code) || buf[7]>88)return
     const seat=r.users.indexOf(c.uid)
     if(seat<0)return
@@ -120,6 +125,8 @@ function makeHub(report=()=>{},password=null){
         m=JSON.parse(String(raw))
         if(m?.action==='voice')return voiceSettings(c,m)
         const room=handle(c,m)
+        if(m.compact===1 && (!c.pack || m.action==='create' || m.action==='join'))
+          c.pack=require('./wire').packer()
         send(c,{id:m.id,room})
         if(m.action==='start') report('开局成功，真人 '+room.seated.filter(Boolean).length+' 位，电脑 '+room.seated.filter(x=>!x).length+' 位')
       }catch(e){
@@ -130,6 +137,7 @@ function makeHub(report=()=>{},password=null){
     })
   }
   function tick(now=Date.now()){
+    for(const [uid,times] of creations)if(now-times.at(-1)>=60000)creations.delete(uid)
     for(const [code,r] of rooms){
       if(r.expires<now){
         rooms.delete(code);if(code===primary)primary=newCode()
@@ -152,12 +160,8 @@ function makeHub(report=()=>{},password=null){
   }
   return {attach,tick,ping,handle,get primary(){return primary},status:()=>{const r=rooms.get(primary);return {code:primary,seated:r?r.users.map(Boolean):Array(6).fill(false),count:r?r.users.filter(Boolean).length:0,state:r?r.state:'waiting'}}}
 }
-function makeServer(password=process.env.TABLE_PASSWORD||''){
-  if(password.length<12||password.length>128||password.trim()!==password){
-    console.warn('TABLE_PASSWORD 须为 12 到 128 字符且两端无空格，当前仅开放单机练习。')
-    password=''
-  }
-  const hub=makeHub(msg=>console.info(msg),password)
+function makeServer(){
+  const hub=makeHub(msg=>console.info(msg),true)
   const routes=new Map([
     ['/', ['text/html; charset=utf-8',load('index.html')]],
     ['/healthz',['text/plain','ok']],

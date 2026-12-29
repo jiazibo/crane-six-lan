@@ -1,12 +1,10 @@
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const {once}=require('node:events')
-const {randomBytes}=require('node:crypto')
 const WebSocket=require('./vendor/ws')
 const {makeServer}=require('./server')
 test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10000}, async t=>{
-  const password=randomBytes(16).toString('hex')
-  const {server}=makeServer(password)
+  const {server}=makeServer()
   const clients=new Set()
   const streams=new Set()
   t.after(()=>{for(const c of clients)c.terminate();for(const s of streams)s.destroy()})
@@ -20,7 +18,7 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
   for(const url of ['/','/game.js','/healthz','/capture.js','/court.png','/lake.jpg']){
     let content
     server.emit('request',{url,method:'GET'},{setHeader(){},writeHead(n){assert.equal(n,200)},end(v){content=v}})
-    assert(!Buffer.from(content).includes(password))
+    if(url==='/'||url==='/game.js')assert.doesNotMatch(String(content),/开房口令|roomPassword|createPassword/)
   }
   async function player(i){
     const c=new WebSocket('ws://'+base+'/socket',{origin:'https://'+base,createConnection})
@@ -43,10 +41,11 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
   }
   const players=await Promise.all([1,2,3,4,5,6].map(player))
   const host=players[0]
-  await assert.rejects(host.send('create'),/开房口令/)
-  const {code,ticket}=await host.send('create',{password})
+  await assert.rejects(host.send('create',{name:'   '}),/昵称/)
+  const {code,ticket}=await host.send('create',{name:'牌友'})
   assert.match(ticket,/^[a-f0-9]{36}$/)
   await assert.rejects(players[1].send('join',{code}),/邀请链接/)
+  await assert.rejects(players[1].send('join',{code,ticket:'0'.repeat(36)}),/邀请链接/)
   const access={code,ticket}
   for(const guest of players.slice(1))await guest.send('join',access)
   const state=await host.send('sync',access)
@@ -63,7 +62,7 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
   await back.send('sync',access)
   host.c.send(JSON.stringify({action:'voice',code,mic:true}))
   const received=once(back.c,'message')
-  const packet=require('./voice').encode(new Float32Array(512).fill(0.125),code)
+  const packet=require('./voice').encode(new Float32Array(256).fill(0.125),code)
   host.c.send(packet)
   const [audio,binary]=await received
   assert(binary)
@@ -76,4 +75,38 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
   await host.send('dismiss',{...access,rev:lobby.rev})
   assert.equal(JSON.parse((await closed)[0]).room.closed,true)
   await assert.rejects(back.send('join',access),/找不到/)
+})
+
+test('六次开房后短暂限频，其他朋友可正常开桌，一分钟后自动恢复',()=>{
+  const {hub}=makeServer(),now=Date.now()
+  const create=(id,offset)=>hub.handle({},{action:'create',uid:id.repeat(32),name:'测试'},now+offset)
+  for(let i=0;i<6;i++)assert(create('a',i).ticket)
+  assert.throws(()=>create('a',6),/频繁/)
+  assert(create('b',7).ticket)
+  hub.tick(now+60006)
+  assert(create('a',60007).ticket)
+})
+test('六人压缩同步可复原完整牌谱、最新倒计时，重连和重新发牌从完整快照开始',()=>{
+  const R=require('./room'),{packer,unpacker}=require('./wire')
+  const room=R.create('host','123456',0)
+  room.users=['host','a','b','c','d','e']
+  R.begin(room,0,()=>0.4321)
+  const peers=room.users.map(uid=>({uid,pack:packer(),unpack:unpacker()}))
+  for(let step=0;step<50;step++){
+    if(step===33){peers[3].pack=packer();peers[3].unpack=unpacker()}
+    for(const p of peers){
+      const v=R.view(room,p.uid,step)
+      const wire=p.pack(v)
+      if(step===33 && p===peers[3])assert.equal(wire.game.history.length,33)
+      else assert(wire.game.history.length<=1)
+      assert.deepEqual(p.unpack(JSON.parse(JSON.stringify(wire))),JSON.parse(JSON.stringify(v)))
+      const later=R.view(room,p.uid,step+1)
+      const same=p.pack(later)
+      assert(same.same && JSON.stringify(same).length<100)
+      assert.deepEqual(p.unpack(same),JSON.parse(JSON.stringify(later)))
+    }
+    R.move(room,R.bot(room.game),step);room.rev++
+  }
+  R.begin(room,51,()=>0.35);room.rev++
+  for(const p of peers)assert.equal(p.unpack(p.pack(R.view(room,p.uid,51))).game.history.length,0)
 })

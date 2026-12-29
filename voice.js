@@ -1,5 +1,5 @@
 'use strict'
-// 32 ms at 16 kHz, IMA ADPCM. Each packet is independently decodable.
+// 32 ms at 8 kHz, IMA ADPCM. Each packet is independently decodable.
 // Header: room (4), seat assigned by server (1), predictor (2), step index (1).
 const steps=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,
   73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,
@@ -14,9 +14,9 @@ function advance(state,bits){
   state.index=Math.max(0,Math.min(88,state.index+adjust[m]))
 }
 function encode(samples,code,state={last:0,index:30}){
-  const buf=new ArrayBuffer(264),head=new DataView(buf),data=new Uint8Array(buf,8)
+  const buf=new ArrayBuffer(136),head=new DataView(buf),data=new Uint8Array(buf,8)
   head.setUint32(0,Number(code));head.setInt16(5,state.last);head.setUint8(7,state.index)
-  for(let i=0;i<512;i++){
+  for(let i=0;i<256;i++){
     const diff=samples[i]*32768-state.last
     const bits=(diff<0?8:0)|Math.min(7,Math.floor(Math.abs(diff)*4/steps[state.index]))
     advance(state,bits)
@@ -27,7 +27,7 @@ function encode(samples,code,state={last:0,index:30}){
 function decode(buf,samples){
   const head=new DataView(buf),data=new Uint8Array(buf,8)
   const state={last:head.getInt16(5),index:head.getUint8(7)}
-  for(let i=0;i<512;i++){
+  for(let i=0;i<256;i++){
     advance(state,(data[i>>1]>>((i&1)*4))&15)
     samples[i]=state.last/32768
   }
@@ -151,13 +151,13 @@ function create({mic,speaker,bar,label,notify,redraw}){
     }
   }
   function receive(buf){
-    if(!online() || !wantSound || !ready() || buf.byteLength!==264)return
+    if(!online() || !wantSound || !ready() || buf.byteLength!==136)return
     const head=new DataView(buf),i=head.getUint8(4)
     if(head.getUint32(0)!==Number(code) || i===seat || i>5 || head.getUint8(7)>88)return
     const now=ctx.currentTime,queued=next.get(i)||0
     if(queued>now+0.22)return
     const when=queued<now?now+0.064:queued
-    const audio=ctx.createBuffer(1,512,16000)
+    const audio=ctx.createBuffer(1,256,8000)
     decode(buf,audio.getChannelData(0))
     const source=ctx.createBufferSource()
     source.buffer=audio;source.connect(ctx.destination)

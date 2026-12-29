@@ -4,7 +4,7 @@ const {makeHub}=require('./server')
 const R=require('./room'),create=require('./controller')
 const id=n=>String(n).padStart(32,'0')
 function table(n=2){
-  const h=makeHub(()=>{},'friends-only-demo')
+  const h=makeHub(()=>{},true)
   let code,ticket
   function join(i){
     const c=new EventEmitter()
@@ -16,7 +16,7 @@ function table(n=2){
       if(c.game)c.game.receive(m.room)
     }
     c.call=(action,opts={})=>h.handle(c,{uid:id(i),code,ticket,action,...opts})
-    if(!i)({code,ticket}=c.call('create',{password:'friends-only-demo'}))
+    if(!i)({code,ticket}=c.call('create',{name:'房主'}))
     else c.call('join')
     return c
   }
@@ -75,7 +75,7 @@ test('解散同步全部设备，旧邀请失效，其他牌桌不受影响',()=
     const {h,host,ps,join,start}=table(6)
     const mirror=join(0+1)
     const another={}
-    const other=h.handle(another,{uid:id(20),action:'create',password:'friends-only-demo'})
+    const other=h.handle(another,{uid:id(20),action:'create',name:'房主'})
     const v=live?start():host.call('sync')
     assert(host.call('dismiss',{rev:v.rev}).closed)
     for(const p of ps.slice(1).concat(mirror)){

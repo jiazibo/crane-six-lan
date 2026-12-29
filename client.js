@@ -14,11 +14,15 @@ function connect(){
     const s=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/socket')
     const timeout=setTimeout(()=>s.close(),5000)
     s.onopen=()=>{clearTimeout(timeout);connectPromise=null;offline(false);resolve(s)}
+    const unpack=require('./wire').unpacker()
     s.binaryType='arraybuffer'
     s.onmessage=e=>{
       if(s!==socket)return
       if(typeof e.data!=='string'){voice.receive(e.data);return}
       const data=JSON.parse(e.data)
+      if(data.room){
+        try{data.room=unpack(data.room)}catch{s.close();return}
+      }
       if(data.event==='update'){game.receive(data.room);return}
       const p=pending.get(data.id)
       if(p){clearTimeout(p.timer);pending.delete(data.id);p.resolve(data)}
@@ -34,10 +38,7 @@ function connect(){
   })
   return connectPromise
 }
-let createPassword=''
 async function call(data){
-  const password=data.action==='create'?createPassword:undefined
-  if(data.action==='create')createPassword=''
   const ticket=read('ticket_'+data.code)
   const s=await connect(),id=++serial
   return new Promise((resolve,reject)=>{
@@ -46,19 +47,17 @@ async function call(data){
       if(result.room?.ticket)save('ticket_'+result.room.code,result.room.ticket)
       resolve(result)
     },reject,timer})
-    s.send(JSON.stringify({...data,id,uid,password,ticket,name:read('nickname')||''}))
+    s.send(JSON.stringify({...data,compact:1,id,uid,ticket,name:read('nickname')||''}))
   })
 }
 function dialog(mode,code=''){
   const invite=mode==='invite',joining=mode==='join'
   const ticket=read('ticket_'+code)
-  const pass=$('roomPassword'),share=$('shareLink')
-  pass.hidden=invite||joining
-  pass.required=!pass.hidden;pass.value=''
+  const share=$('shareLink')
   share.hidden=!invite;share.textContent='复制邀请链接'
   $('layer').hidden=false
   $('title').textContent=invite?'房号 '+code:joining?'加入好友房':'创建好友房'
-  $('tip').textContent=invite?'仅分享给本桌好友，收到链接的人都能入座':joining?(ticket?'输入昵称即可入座':'首次入座请打开房主发的完整邀请链接'):'使用部署时设置的开房口令，朋友无需填写'
+  $('tip').textContent=invite?'仅分享给本桌好友，收到链接的人都能入座':joining?(ticket?'输入昵称即可入座':'首次入座请打开房主发的完整邀请链接'):'填好昵称就能开桌，建房后分享邀请链接给好友'
   $('qr').hidden=$('url').hidden=!invite
   if(invite){
     const link=location.origin+'/?room='+code+'#invite='+ticket
@@ -69,6 +68,7 @@ function dialog(mode,code=''){
       catch{share.textContent='请长按上方链接复制'}
     }
   }
+  $('nick').required=!invite&&!joining
   $('nick').hidden=invite;$('nick').value=read('nickname')||''
   $('code').hidden=!joining;$('code').required=joining;$('code').value=joining?code:''
   $('ok').textContent=invite?'完成':joining?'确认入座':'创建房间'
@@ -77,7 +77,10 @@ function dialog(mode,code=''){
     const finish=v=>{$('layer').hidden=true;resolve(v)}
     $('form').onsubmit=e=>{
       e.preventDefault()
-      if(!invite&&!joining){createPassword=pass.value;pass.value=''}
+      if(!invite && !joining && !/[^\s<>]/.test($('nick').value)){
+        $('tip').textContent='请填写昵称，最多四个字'
+        return
+      }
       if(!invite)voice.unlock()
       if(!invite)save('nickname',$('nick').value.trim())
       finish(joining?$('code').value:true)
@@ -102,7 +105,7 @@ const voice=require('./voice').create({
 })
 function drawVoice(u){
   const show=u.v && u.mode==='cloud' && socket?.readyState===1 && !document.hidden
-  bar.hidden=!show || u.panel==='log' || u.panel==='rules' || u.panel==='score'
+  bar.hidden=!show || !!u.panel
   if(!show)return
   voice.bind(socket,u.v)
   if(bar.hidden)return
