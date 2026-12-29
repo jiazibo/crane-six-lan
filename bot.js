@@ -175,6 +175,7 @@ function choose(v){
   const base=prepare(hand,l)
   const choices=options(base,l,top)
   if(!choices.length)return []
+  const safeNatural=choices.some(m=>!m.uses && !m.bomb && damage(m,base,l)<15)
   const remaining=planner(base.cards,l)
   const hold=remaining([])
   // Converting control cards into the lead is valuable if the rest can follow.
@@ -183,6 +184,12 @@ function choose(v){
   for(const m of choices){
     const rest=hand.filter(c=>!m.ids.includes(c))
     const last=rest.length<=15 && C.identify(rest,l)
+    // Keep wilds flexible outside a finish, a control play or a real threat.
+    if(m.uses && !last && !t.urgent && !t.block){
+      if(!m.bomb && (safeNatural || top && t.danger>3))continue
+      if(m.bomb && choices.some(n=>n.bomb && n.uses<m.uses &&
+          n.ids.every(c=>m.ids.includes(c))))continue
+    }
     const broken=damage(m,base,l)
     const cost=remaining(m.ids)+broken+tactic(m,v,t,last)
     if(top && !last && !t.urgent){

@@ -115,13 +115,34 @@ function automatic(hand,level,useWild=false){
     if(!flush)break
     take(flush.ids)
   }
-  const candidates=[partition(pool,level,hand.length).concat(free.map(c=>[c]))]
-  if(useWild && free.length)candidates.push(partition(pool.concat(free),level,hand.length))
-  // Also compare keeping natural combinations and strengthening a bomb with
-  // a spare wild, particularly at the five-to-six-card threshold.
-  const plans=candidates.map(parts=>complete(fixed.concat(parts),level,useWild))
-  plans.sort((a,b)=>a.length-b.length || total(a,level)-total(b,level))
-  const plan=plans[0]
+  // Plan controls before ordinary combinations. A spare wild is an option,
+  // not a weak single to remove at any price.
+  const finish=useWild && free.length && hand.length>1 && C.identify(sorted,level)
+  if(useWild && !finish){
+    while(free.length){
+      const counts=Array(15).fill(0)
+      for(const c of pool)counts[C.value(c)]++
+      // Prefer four isolated suited cards. Avoid breaking triples for a flush.
+      const score=m=>m.kind==='同花顺'
+        ? 70-13*m.ids.filter(id=>!C.wild(id,level)&&counts[C.value(id)]>1).length+m.high*.1
+        : 55+m.high*.1
+      const option=C.moves(pool.concat(free[0]),level)
+        .filter(m=>m.uses===1 && (m.bomb===4 || m.kind==='同花顺' &&
+          m.ids.every(c=>C.wild(c,level)||counts[C.value(c)]<3)))
+        .sort((a,b)=>score(b)-score(a))[0]
+      if(!option)break
+      take(option.ids)
+      free.shift()
+    }
+    // Only 5 -> 6 crosses the straight-flush threshold. No further padding.
+    for(const ids of fixed.filter(ids=>ids.length===5 && C.identify(ids,level).bomb===5)
+      .sort((a,b)=>C.power(C.value(b[0]),level)-C.power(C.value(a[0]),level))){
+      if(!free.length)break
+      ids.push(free.shift())
+    }
+  }
+  const plan=finish?[finish]:fixed.concat(partition(pool,level,hand.length),free.map(c=>[c]))
+    .map(ids=>C.identify(ids,level))
   const singles=plan.filter(m=>m.ids.length===1).map(m=>m.ids[0])
   const moves=plan.filter(m=>m.ids.length>1)
   moves.sort((a,b)=>priority(b)-priority(a)||b.high-a.high)
@@ -132,23 +153,6 @@ function automatic(hand,level,useWild=false){
   result.pairedWild=groups.some(ids=>ids.some(c=>C.wild(c,level)))
   return result
 }
-function total(plan,level){return plan.reduce((n,m)=>n+cost(m,level),0)}
-function complete(parts,level,useWild){
-  const plan=parts.map(ids=>C.identify(ids,level))
-  if(!useWild)return plan
-  const spare=plan.filter(m=>m.ids.length===1 && C.wild(m.ids[0],level))
-  for(const w of spare){
-    const target=plan.filter(m=>m.kind==='三张' && m.high<=13 || m.bomb>=4 && Number.isInteger(m.bomb) && m.bomb<99)
-      .sort((a,b)=>boost(b)-boost(a))[0]
-    if(!target)break
-    const stronger=C.identify(target.ids.concat(w.ids),level)
-    if(!stronger || !stronger.bomb)break
-    plan[plan.indexOf(target)]=stronger
-    plan.splice(plan.indexOf(w),1)
-  }
-  return plan
-}
-function boost(m){return (m.bomb===5?60:m.bomb===0?50:m.bomb===4?30:20)+m.high}
 function summary(layout,level){
   const singles=layout.order.length-layout.groups.flat().length
   const bombs=layout.groups.filter(ids=>C.identify(ids,level)?.bomb).length
@@ -264,9 +268,25 @@ function intactCandidates(groups,loose,level,top){
   visit(0,[])
   return candidates
 }
+// Keep player-defined groups intact. Preserve a loose wild when a natural
+// move covers the trick. Still offer a legal reply when it is the only way.
+function preferNatural(list,hand,level,groups){
+  if(!hand.some(c=>C.wild(c,level)))return list
+  const fixed=new Set(groups.flat())
+  const efficient=list.filter(m=>{
+    if(!m.uses || m.ids.length===hand.length)return true
+    if(m.ids.every(c=>!C.wild(c,level)||fixed.has(c)))return true
+    if(!m.bomb || m.uses>1)return false
+    if(m.kind==='同花顺'||m.bomb===4)return true
+    return !list.some(n=>n.bomb && !n.uses && n.ids.every(c=>m.ids.includes(c)))
+  })
+  if(efficient.length)return efficient
+  const few=Math.min(...list.map(m=>m.uses))
+  return list.filter(m=>m.uses===few)
+}
 function hints(hand,level,top,layout){
   const groups=layout?.groups
-  if(!groups?.length)return C.hints(hand,level,top)
+  if(!groups?.length)return preferNatural(C.hints(hand,level,top),hand,level,[])
   const grouped=new Set(groups.flat())
   const loose=hand.filter(id=>!grouped.has(id))
   const intact=C.hints(hand,level,top,intactCandidates(groups,loose,level,top))
@@ -276,7 +296,7 @@ function hints(hand,level,top,layout){
       const group=groups.some(g=>g.length===m.ids.length && g.every(id=>m.ids.includes(id)))
       return (m.bomb?2:0)+(group?1:2)
     }
-    return intact.sort((a,b)=>tier(a)-tier(b))
+    return preferNatural(intact.sort((a,b)=>tier(a)-tier(b)),hand,level,groups)
   }
   // No intact play remains. Spend loose copies first and prefer fewer broken groups.
   function splits(m){
@@ -288,7 +308,7 @@ function hints(hand,level,top,layout){
   if(groups.length>1){
     for(const group of groups)fallback.push(...C.moves(loose.concat(group),level,top))
   }
-  return C.hints(hand,level,top,fallback).sort((a,b)=>splits(a)-splits(b))
+  return preferNatural(C.hints(hand,level,top,fallback).sort((a,b)=>splits(a)-splits(b)),hand,level,[])
 }
 function dropSlot(hits,x,y) {
   const cards=hits.filter(h=>h.act==='card')
