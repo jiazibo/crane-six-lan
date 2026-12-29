@@ -7,11 +7,20 @@ function create(uid,code,now) {
     expires:now+4*3600000,game:null,result:null,deadline:0}
 }
 function begin(r,now,rng) {
+  r.dealId=(r.dealId||0)+1
+  if(r.retry){
+    const {level,last}=r.retry
+    r.game=G.deal(level,last?last[0]:Math.floor(rng()*6),rng)
+    if(last)T.setup(r.game,last)
+    r.retry=null;r.state='playing';clock(r,now)
+    return
+  }
   const again=r.result && !r.result.cleared
   const first=again?r.game.finish[0]:Math.floor(rng()*6)
   if(!again) r.levels=[0,0]
   r.round=again?r.round+1:1
   const last=again?r.game.finish:null
+  r.previousOrder=last?last.slice():null
   r.game=G.deal(again?r.result.next:0, first, rng)
   if(last) T.setup(r.game,last)
   r.result=null;r.state='playing'
@@ -48,7 +57,11 @@ function dispatch(r,uid,e,now=Date.now(),rng=Math.random) {
     if(r.state!=='playing' || now<r.deadline) return false
     move(r,bot(r.game),now)
   } else {
-    if(e.rev!==r.rev) throw Error('牌桌已更新，请重试')
+    // A bot can move while a confirmation is open. Never apply it to a later deal.
+    const sameDeal=r.state==='playing' && r.dealId && e.dealId===r.dealId &&
+      ['endRound','dismiss','leave'].includes(e.action) && e.host===r.host &&
+      (e.action!=='leave'||e.players===r.users.filter(Boolean).length)
+    if(e.rev!==r.rev && !sameDeal)throw Error('牌桌已更新，请重试')
     switch(e.action) {
       case 'start':
         if(r.host!==i || r.state!=='waiting') throw Error('请等房主开局')
@@ -59,8 +72,18 @@ function dispatch(r,uid,e,now=Date.now(),rng=Math.random) {
         if(r.host!==i || r.state!=='finished') throw Error('请等房主继续')
         begin(r,now,rng)
         break
+      case 'endRound':
+        if(i!==r.host)throw Error('仅房主可结束本局')
+        if(r.state!=='playing')throw Error('当前没有进行中的牌局')
+        r.retry={level:r.game.level,last:r.previousOrder||null}
+        r.state='waiting';r.deadline=0;r.game=null;r.result=null
+        break
+      case 'dismiss':
+        if(i!==r.host)throw Error('仅房主可解散房间')
+        r.state='closed';r.game=null;r.deadline=0
+        break
       case 'leave':
-        if(r.state==='playing') throw Error('对局中请使用暂离')
+        if(r.state==='playing' && r.game.turn===i)r.deadline=Math.min(r.deadline,now+850)
         r.users[i]=null
         if(i===r.host) r.host=r.users.findIndex(Boolean)
         if(r.host===-1) r.state='closed'
@@ -79,7 +102,7 @@ function dispatch(r,uid,e,now=Date.now(),rng=Math.random) {
 function view(r,uid,now=Date.now()) {
   const me=r.users.indexOf(uid)
   if(!uid || me<0) throw Error('尚未入座')
-  return {me,host:r.host,code:r.code,rev:r.rev,state:r.state,round:r.round,
+  return {me,host:r.host,code:r.code,rev:r.rev,state:r.state,round:r.round,dealId:r.dealId||0,
     levels:r.levels,seated:r.users.map(Boolean),result:r.result,game:r.game?G.view(r.game,me):null,
     turnMs:turnMs(r),remaining:Math.max(0,r.deadline-now)}
 }

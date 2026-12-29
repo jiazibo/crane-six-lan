@@ -172,7 +172,7 @@ function paint(ui,ctx,H,image,W=390) {
     links.forEach(([title,act],i)=>link(title,18+354*(i+.5)/links.length,foot,act))
   }
   function header(title) {
-    link('‹  返回',42,26,'back',cream)
+    link('退出',42,26,'exitMenu',cream)
     text(title,mid,26,17,cream,650)
     if(v.state==='finished')link('牌谱',W-98,26,'log',gold,54)
     link('规则',W-39,26,'rules',gold,54)
@@ -352,7 +352,7 @@ function paint(ui,ctx,H,image,W=390) {
   }
   function wideBoard(online){
     const bottom=H-163
-    link('‹ 大厅',39,19,'back',cream,68)
+    link('退出',39,19,'exitMenu',cream,68)
     text((online?'房 '+v.code:'单机练习')+' · 第'+v.round+'局',78,19,14,cream,600,'left')
     text('青队 '+C.faces[v.levels[0]],mid-87,19,14,tones[0],650)
     text('打 '+C.faces[g.level]+' · ♥'+C.faces[g.level]+' 配',mid,19,14,gold,650)
@@ -437,7 +437,7 @@ function paint(ui,ctx,H,image,W=390) {
     const mine=g.turn===me
     if(wide)wideBoard(online)
     else{
-      link('‹  大厅',39,25,'back',cream,67)
+      link('退出',39,25,'exitMenu',cream,67)
       text((online?'房 '+v.code:'单机练习')+'   ·   第 '+v.round+' 局',192,25,15,cream,650)
       link('牌谱',308,25,'log',gold,48);link('规则',359,25,'rules',gold,48)
       rect(12,48,366,base-106,24,'#0b574c82','#adcb9547')
@@ -602,6 +602,50 @@ function paint(ui,ctx,H,image,W=390) {
     button(43,y+h-68,146,44,ui.panel==='rules'?'计分与进贡':'玩法规则',ui.panel==='rules'?'score':'rules')
     button(201,y+h-68,146,44,'知道了','close','gold')
   }
+  function exitPanel(){
+    ui.hits=[]
+    rect(0,0,W,H,0,'#001711ce')
+    const local=ui.mode==='local',playing=v.state==='playing',host=v.host===me
+    const last=v.seated.filter(Boolean).length===1
+    const options=[]
+    if(local){
+      options.push(['pause','保存并返回大厅','下次可继续练习'])
+      options.push(['finishLocal','结束本局','清除本次练习进度'])
+    }else{
+      if(playing)options.push(['pause','暂离','保留座位，超时自动出牌'])
+      if(host && playing)options.push(['endRound','结束本局','不计分，全员回房间等候'])
+      if(!last)options.push(['leave','退出房间',host?'转交房主，其他人继续':playing?'电脑接替，其他人继续':'离开座位，返回大厅'])
+      if(host)options.push(['dismiss','解散房间','全员返回大厅，邀请失效'])
+    }
+    const x=mid-179,confirming=ui.panel==='confirmExit'
+    const h=confirming?218:118+options.length*54,y=(H-h)/2
+    rect(x,y,358,h,20,'#0a3c35','#d0ae72')
+    if(confirming){
+      const choice=options.find(row=>row[0]===ui.intent)
+      if(!choice){button(x+25,y+87,308,44,'返回牌桌','close');return}
+      const [kind,label]=choice
+      const lines={
+        leave:[playing?'电脑将接替你，本局无法再入座。':'你将离开当前房间。',host?'房主将转交给其他玩家。':'其他玩家可以继续。'],
+        endRound:['本局作废，不计分、不升级。','所有人留在原房间，可以重新发牌。'],
+        dismiss:[playing?'当前对局将作废，所有人返回大厅。':'所有人将返回大厅。','原房号和邀请链接将失效。'],
+        finishLocal:['结束后将清除本次练习进度。','下次练习会重新发牌。']
+      }[kind]
+      text('确认'+label+'？',mid,y+38,22,gold,700,'center',true)
+      lines.forEach((s,i)=>text(s,mid,y+82+i*25,15,cream))
+      button(x+19,y+148,142,46,'取消','close')
+      button(x+172,y+148,167,46,'确认'+label,'exitConfirm','red',null,15)
+      return
+    }
+    text(local?'单机练习':host?'房主操作':'离开牌桌',mid,y+30,21,gold,700,'center',true)
+    options.forEach(([kind,label,detail],i)=>{
+      const yy=y+56+i*54,danger=kind==='dismiss'||kind==='finishLocal'
+      rect(x+16,yy,326,46,10,danger?'#5e302f':'#134c43',danger?'#bb7063':'#619085')
+      text(label,x+30,yy+24,15,danger?'#ffcebc':cream,700,'left')
+      text(detail,x+328,yy+24,13,danger?'#ffdbcb':muted,500,'right')
+      hit(x+16,yy,326,46,'exitPick',kind)
+    })
+    link('取消',mid,y+h-31,'close',gold,275)
+  }
   backdrop(!v)
   if(ui.panel==='log' && g)historyPanel()
   else if(!v)home()
@@ -610,6 +654,7 @@ function paint(ui,ctx,H,image,W=390) {
   else table()
   if(ui.panel==='rules')panel('玩法规则',ui.rules)
   if(ui.panel==='score')panel('计分与升级',ui.scoring)
+  if(v && (ui.panel==='exit'||ui.panel==='confirmExit'))exitPanel()
   if(ui.notice) {
     const y=v && v.state==='playing' && !ui.panel?2:H*.42
     rect(mid-180,y,360,wide?35:46,12,'#021915f5','#a89262')

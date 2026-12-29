@@ -68,11 +68,19 @@ function makeHub(report=()=>{},password=null){
       if(m.action==='join' && old<0)r.names[r.users.indexOf(c.uid)]=name
     }
     c.code=r.code
-    if(m.action==='leave'){
-      r.names[old]='';c.code=null
-      if(r.state==='closed'){rooms.delete(r.code);if(r.code===primary)primary=newCode()}
+    if(m.action==='leave'||m.action==='dismiss'){
+      const closed=r.state==='closed'
+      r.names[old]=''
+      const result={code:r.code,rev:r.rev,left:true,closed}
+      for(const other of clients){
+        if(other.code!==r.code || (!closed && other.uid!==c.uid))continue
+        other.code=null
+        if(other!==c)send(other,{event:'update',room:result})
+      }
+      c.code=null
+      if(closed){rooms.delete(r.code);if(r.code===primary)primary=newCode()}
       else broadcast(r,c,now)
-      return {left:true}
+      return result
     }
     if(changed)broadcast(r,c,now)
     return view(r,c.uid,now)

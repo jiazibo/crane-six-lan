@@ -100,6 +100,11 @@ function drawStart(u){
 }
 const game=require('./controller')({
   drawStart,
+  roomHome(){
+    offline(false)
+    $('layer').hidden=true
+    if(typeof history!=='undefined' && location.search)history.replaceState(null,'',location.pathname)
+  },
   online:true,read,save,call,confirm:s=>confirm(s),create:()=>dialog('create'),
   ask:()=>dialog('join'),copy:c=>dialog('invite',c)
 })
@@ -172,4 +177,4 @@ const roomCode=new URLSearchParams(location.search).get('room')
 const inviteKey=new URLSearchParams((location.hash||'').slice(1)).get('invite')
 if(/^[1-9]\d{5}$/.test(roomCode)&&/^[a-f0-9]{36}$/.test(inviteKey))save('ticket_'+roomCode,inviteKey)
 if(/^[1-9]\d{5}$/.test(roomCode))dialog('join',roomCode).then(c=>{if(c)game.join(c)})
-else if(read('code'))game.join(read('code'))
+else if(read('code') && read('pausedRoom')!==read('code'))game.join(read('code'))

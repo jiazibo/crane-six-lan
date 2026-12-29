@@ -37,7 +37,7 @@ function create(platform) {
   const u={rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
     starting:false,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null}
   let screen,photo,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
-  let busyAction='',waitingStart=null
+  let busyAction='',waitingStart=null,waitingExit=null
   let clockTimer,frame=null,deadline=0,pausedAt=0
   function stopDrawing(){
     clearTimeout(clockTimer)
@@ -96,7 +96,7 @@ function create(platform) {
     hintIndex=0
   }
   function layoutKey(v) {
-    return [u.mode,v.code,v.round,v.me,v.game.level].join('/')
+    return [u.mode,v.code,v.round,v.me,v.game.level,v.dealId||0].join('/')
   }
   function saveLayout(){
     platform.save('arrange_'+u.mode,{key:layoutKey(u.v),layout:u.layout})
@@ -170,6 +170,13 @@ function create(platform) {
   }
   function accept(v) {
     const old=u.v
+    if(v.left)return leaveHome(v)
+    const ended=old && old.state==='playing' && v.state==='waiting'
+    if(old && (old.host!==v.host || old.dealId!==v.dealId || old.state!==v.state ||
+       (u.intent==='leave' && old.seated.filter(Boolean).length!==v.seated.filter(Boolean).length))){
+      if(u.panel==='exit'||u.panel==='confirmExit')u.panel=''
+      u.intent=null;waitingExit=null
+    }
     if(!old || old.rev!==v.rev) {
       if(!old || old.round!==v.round || v.state!=='playing' || !old.game ||
         T.pending(old.game) || T.pending(v.game) || old.game.turn===old.me) clear()
@@ -188,6 +195,10 @@ function create(platform) {
     updateLayout(v,old)
     u.v=v
     present(v,old)
+    if(ended){
+      platform.save('arrange_cloud',null)
+      toast('本局已结束，不计分，可重新开局')
+    }else if(old && old.host!==v.host && v.host===v.me)toast('原房主已离桌，你已成为房主')
     if(u.mode==='cloud')schedule(v.state==='playing'?950:1650)
     else if(v.state==='playing')schedule(v.game.turn===v.me && !u.fast?v.remaining:u.speed?120:u.fast?240:850)
     else clearTimeout(timer)
@@ -211,9 +222,39 @@ function create(platform) {
     localUpdate()
   }
   function home(){
-    stopDrawing();u.motion=null;pausedAt=0
+    stopDrawing();u.motion=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
     u.editing=false;u.undo=[];u.layout=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice='';render()
+  }
+  function leaveHome(info){
+    if(info.closed)platform.save('ticket_'+info.code,null)
+    u.code='';platform.save('code','');platform.save('pausedRoom','')
+    platform.save('arrange_cloud',null)
+    if(platform.roomHome)platform.roomHome()
+    home()
+    toast(info.closed?'房间已解散':'已退出房间')
+  }
+  function exitAction(kind){
+    const v=u.v
+    if(!v)return
+    if(kind==='pause'){
+      if(u.mode==='cloud'){
+        platform.save('pausedRoom',u.code)
+        if(platform.roomHome)platform.roomHome()
+      }
+      home();return
+    }
+    if(kind==='finishLocal' && u.mode==='local'){
+      u.saved=null;platform.save('local',null);platform.save('arrange_local',null)
+      home();toast('练习已结束');return
+    }
+    if(u.mode!=='cloud'||!['leave','dismiss','endRound'].includes(kind))return
+    if(kind!=='leave' && v.me!==v.host)return toast('仅房主可以操作')
+    const request={dealId:v.dealId,host:v.host,players:v.seated.filter(Boolean).length,rev:v.rev}
+    if(remoteBusy && busyAction!=='sync')return toast('牌桌更新中，请稍后再试')
+    u.panel='';u.intent=null;render()
+    if(remoteBusy){waitingExit={kind,request};return}
+    return cloud(kind,request)
   }
   async function cloud(action,extra={}) {
     if(remoteBusy) {
@@ -226,14 +267,15 @@ function create(platform) {
       const res=await platform.call(Object.assign({action,code:u.code,rev:u.v?u.v.rev:0},extra))
       if(start!==epoch)return
       if(res.error)throw Error(res.error)
-      if(res.room.left) {u.code='';platform.save('code','');home();return}
+      if(res.room.left)return leaveHome(res.room)
+      if(action==='join'||action==='create')platform.save('pausedRoom','')
       u.mode='cloud';u.code=res.room.code;platform.save('code',u.code)
       if(!u.v || res.room.code!==u.v.code || res.room.rev>=u.v.rev)accept(res.room)
     } catch(e) {
       if(start!==epoch)return
       const msg=e.message||'网络异常，稍后重试'
       if(/房间已失效|找不到这个房间|未入座/.test(msg) && (!extra.code || u.code===extra.code)) {
-        u.code='';platform.save('code','');home()
+        leaveHome({code:u.code,closed:/房间已失效|找不到这个房间/.test(msg)})
       }
       toast(msg.length>23?'连接失败，请检查网络或重新打开邀请链接':msg)
       if(u.v) schedule(1400)
@@ -241,6 +283,11 @@ function create(platform) {
       if(start===epoch){
         remoteBusy=false;busyAction=''
         if(action==='start'){u.starting=false;render()}
+        if(waitingExit){
+          const {kind,request}=waitingExit
+          waitingExit=null
+          if(u.v)return cloud(kind,request)
+        }
         if(waitingStart){
           const request=waitingStart
           waitingStart=null
@@ -317,10 +364,18 @@ function create(platform) {
         return cloud('start',request)
       }
       case 'back':
-        if(u.mode==='cloud' && v.state!=='playing') {
-          if(await platform.confirm('确认退出房间？'))cloud('leave')
-        } else if(u.mode==='local' || await platform.confirm('暂离后可回房，超时将自动出牌。')) home()
-        return
+        if(u.mode==='local')return exitAction('pause')
+        // Fall through for clients that still use the original back action.
+      case 'exitMenu':
+        if(!v||u.starting||waitingExit)return
+        endGesture();u.panel='exit';u.intent=null;u.notice='';break
+      case 'exitPick':
+        if(u.panel!=='exit'||!v)return
+        if(arg==='pause')return exitAction(arg)
+        u.intent=arg;u.panel='confirmExit';break
+      case 'exitConfirm':
+        if(u.panel!=='confirmExit'||!u.intent)return
+        return exitAction(u.intent)
       case 'practice':startLocal(false);return
       case 'reset':
         if(await platform.confirm('重新发牌会覆盖本机练习进度。'))startLocal(true)
@@ -342,7 +397,7 @@ function create(platform) {
         else if(arg==='first')u.logOffset=g.history.length
         else u.logOffset=Math.round(u.logOffset)+arg*u.logMetrics.rows
         break
-      case 'close':u.panel='';break
+      case 'close':u.panel='';u.intent=null;break
     }
     render()
   }
@@ -425,7 +480,15 @@ function create(platform) {
     }
     endGesture();render()
   }
-  return {u,down,drag,scrollLog,receive(v){if(u.mode==="cloud" && v.code===u.code && u.v && v.rev>u.v.rev)accept(v)},up:()=>up(),cancel:()=>up(true),action,join,
+  return {u,down,drag,scrollLog,receive(v){
+      if(v.code!==u.code)return
+      if(v.left && u.mode!=='cloud'){
+        u.code='';platform.save('code','');platform.save('pausedRoom','')
+        if(v.closed)platform.save('ticket_'+v.code,null)
+        render();return
+      }
+      if(u.mode==='cloud' && u.v && v.rev>u.v.rev)accept(v)
+    },up:()=>up(),cancel:()=>up(true),action,join,
     setScreen(ctx,H,W=390){
       if(gesture && (screen.W!==W || screen.H!==H)){
         if(gesture.editing)u.chosen=gesture.prev
