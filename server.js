@@ -6,10 +6,11 @@ const {WebSocketServer}=require('./vendor/ws')
 const R=require('./room')
 const rng=()=>crypto.randomInt(0x100000000)/0x100000000
 const load=f=>fs.readFileSync(path.join(__dirname,f))
-const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller','voice','wire']
-function bundle(){
-  return "const factories={},loaded={};function require(id){if(!loaded[id]){const m={};factories[id](m,require);loaded[id]=m.exports}return loaded[id]}\n"+
-    [...scripts,...fs.readdirSync(path.join(__dirname,'vendor/QRCode')).filter(f=>f.endsWith('.js')).map(f=>f.slice(0,-3))].map(id=>"factories['./"+id+"']=function(module,require){\n"+load((scripts.includes(id)?'':'vendor/QRCode/')+id+'.js')+"\n}").join('\n')+'\n'+ "const QR=require('./index');"+qr.toString()+"\n"+load('client.js')
+const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller','wire']
+function bundle(voiceEnabled=false){
+  const modules=voiceEnabled?[...scripts,'voice']:scripts
+  return "const voiceEnabled="+voiceEnabled+";const factories={},loaded={};function require(id){if(!loaded[id]){const m={};factories[id](m,require);loaded[id]=m.exports}return loaded[id]}\n"+
+    [...modules,...fs.readdirSync(path.join(__dirname,'vendor/QRCode')).filter(f=>f.endsWith('.js')).map(f=>f.slice(0,-3))].map(id=>"factories['./"+id+"']=function(module,require){\n"+load((modules.includes(id)?'':'vendor/QRCode/')+id+'.js')+"\n}").join('\n')+'\n'+ "const QR=require('./index');"+qr.toString()+"\n"+load('client.js')
 }
 function qr(text){
   const q=new QR(-1,0);q.addData(text);q.make()
@@ -18,7 +19,7 @@ function qr(text){
   const s=q.moduleCount+8
   return '<svg xmlns="http://www.w3.org/2000/svg" width="444" height="444" viewBox="0 0 '+s+' '+s+'" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path fill="#082924" d="'+shape+'"/></svg>'
 }
-function makeHub(report=()=>{},inviteOnly=false){
+function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
   const rooms=new Map(), clients=new Set(), creations=new Map()
   const newCode=()=>String(crypto.randomInt(100000,1000000))
   let primary=newCode()
@@ -121,9 +122,9 @@ function makeHub(report=()=>{},inviteOnly=false){
     c.on('message',(raw,binary)=>{
       let m
       try {
-        if(binary)return relay(c,raw)
+        if(binary){if(voiceEnabled)relay(c,raw);return}
         m=JSON.parse(String(raw))
-        if(m?.action==='voice')return voiceSettings(c,m)
+        if(m?.action==='voice'){if(voiceEnabled)voiceSettings(c,m);return}
         const room=handle(c,m)
         if(m.compact===1 && (!c.pack || m.action==='create' || m.action==='join'))
           c.pack=require('./wire').packer()
@@ -160,17 +161,20 @@ function makeHub(report=()=>{},inviteOnly=false){
   }
   return {attach,tick,ping,handle,get primary(){return primary},status:()=>{const r=rooms.get(primary);return {code:primary,seated:r?r.users.map(Boolean):Array(6).fill(false),count:r?r.users.filter(Boolean).length:0,state:r?r.state:'waiting'}}}
 }
-function makeServer(){
-  const hub=makeHub(msg=>console.info(msg),true)
+function makeServer({voiceEnabled=process.env.TABLE_VOICE==='on'}={}){
+  const hub=makeHub(msg=>console.info(msg),true,voiceEnabled)
+  const html=load('index.html').toString()
+  const page=voiceEnabled?html:html.replace(/<!--voice-start-->[\s\S]*?<!--voice-end-->/g,'')
   const routes=new Map([
-    ['/', ['text/html; charset=utf-8',load('index.html')]],
+    ['/', ['text/html; charset=utf-8',page]],
     ['/healthz',['text/plain','ok']],
-    ['/capture.js',['text/javascript; charset=utf-8',load('capture.js')]],
     ['/lake.jpg',['image/jpeg',load('lake.jpg')]],
     ['/court.png',['image/png',load('court.png')]],
-    ['/game.js',['text/javascript; charset=utf-8',Buffer.from(bundle())]]
+    ['/game.js',['text/javascript; charset=utf-8',Buffer.from(bundle(voiceEnabled))]]
   ])
+  if(voiceEnabled)routes.set('/capture.js',['text/javascript; charset=utf-8',load('capture.js')])
   const server=http.createServer((req,res)=>{
+    if(!voiceEnabled)res.setHeader('Permissions-Policy','microphone=()')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('X-Robots-Tag','noindex, nofollow')

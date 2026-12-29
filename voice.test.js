@@ -24,7 +24,7 @@ test('语音采集按 32 毫秒分帧，支持不同设备采样率，丢包后�
   assert(decoded.reduce((v,x,i)=>v+(x-data[i])**2,0)/256<0.0002)
 })
 function table(){
-  const hub=makeHub()
+  const hub=makeHub(undefined,false,true)
   return (n,code)=>{
     const c=new EventEmitter(),uid=String(n).padStart(32,'0')
     c.readyState=1

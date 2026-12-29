@@ -12,10 +12,10 @@ section{position:fixed;inset:0;background:#001f1bc9;display:grid;place-items:cen
 #voiceBar [aria-pressed=true] .slash{display:none}
 #voiceToast{position:fixed;top:17%;max-width:95vw;padding:10px 16px;border-radius:12px;background:#021915f5;border:1px solid #a89262;z-index:3;font-size:15px;pointer-events:none}
 </style></head><body><canvas aria-label="云鹤六人掼蛋牌桌"></canvas>
-<div hidden id="voiceBar" role="group" aria-label="全桌语音">
+<!--voice-start--><div hidden id="voiceBar" role="group" aria-label="全桌语音">
 <button id="mic" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/><path class="slash" d="M2 2l20 20"/></svg><span id="micLabel">开麦</span></button>
 <button id="speaker" type="button" aria-pressed="false" aria-label="打开扬声器"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9h4l6-5v16l-6-5H2zM16 8q4 4 0 8M19 5q6 7 0 14"/><path class="slash" d="M2 2l20 20"/></svg></button>
-</div><div hidden id="voiceToast" role="status"></div>
+</div><div hidden id="voiceToast" role="status"></div><!--voice-end-->
 <button hidden id="startGame" type="button">开始对局</button>
 <section hidden id="layer"><article><form id="form"><small>云 鹤 牌 社 · 好 友 对 局</small><h1 id="title"></h1><img hidden id="qr" alt="邀请二维码"><a id="url" hidden></a><p id="tip"></p>
 <button hidden type="button" id="shareLink" style="color:#ffda90;border:1px solid #b9a470">复制邀请链接</button>

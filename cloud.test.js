@@ -3,8 +3,8 @@ const assert=require('node:assert/strict')
 const {once}=require('node:events')
 const WebSocket=require('./vendor/ws')
 const {makeServer}=require('./server')
-test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10000}, async t=>{
-  const {server}=makeServer()
+for(const voiceEnabled of [false,true])test('六人开房、断线回桌与语音开关 '+voiceEnabled, {timeout:10000}, async t=>{
+  const {server}=makeServer({voiceEnabled})
   const clients=new Set()
   const streams=new Set()
   t.after(()=>{for(const c of clients)c.terminate();for(const s of streams)s.destroy()})
@@ -17,7 +17,13 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
   const base='cards.example'
   for(const url of ['/','/game.js','/healthz','/capture.js','/court.png','/lake.jpg']){
     let content
-    server.emit('request',{url,method:'GET'},{setHeader(){},writeHead(n){assert.equal(n,200)},end(v){content=v}})
+    const headers={}
+    server.emit('request',{url,method:'GET'},{setHeader(k,v){headers[k]=v},writeHead(n){
+      assert.equal(n,!voiceEnabled && url==='/capture.js'?404:200)
+    },end(v){content=v}})
+    if(!voiceEnabled)assert.equal(headers['Permissions-Policy'],'microphone=()')
+    if(url==='/')assert.equal(String(content).includes('id="mic"'),voiceEnabled)
+    if(url==='/game.js')assert.equal(String(content).includes('getUserMedia'),voiceEnabled)
     if(url==='/'||url==='/game.js')assert.doesNotMatch(String(content),/开房口令|roomPassword|createPassword/)
   }
   async function player(i){
@@ -61,13 +67,13 @@ test('公网页面、开房、邀请六人、发牌和断线回桌', {timeout:10
   back.c.send(JSON.stringify({action:'voice',code,listen:true}))
   await back.send('sync',access)
   host.c.send(JSON.stringify({action:'voice',code,mic:true}))
-  const received=once(back.c,'message')
+  const audio=[]
+  back.c.on('message',(data,binary)=>{if(binary)audio.push(data)})
   const packet=require('./voice').encode(new Float32Array(256).fill(0.125),code)
   host.c.send(packet)
-  const [audio,binary]=await received
-  assert(binary)
-  assert.deepEqual(audio,Buffer.from(packet))
   const playing=await host.send('sync',access)
+  await back.send('sync',access)
+  assert.deepEqual(audio,voiceEnabled?[Buffer.from(packet)]:[])
   const lobby=await host.send('endRound',{...access,rev:playing.rev})
   assert.equal(lobby.state,'waiting')
   assert.equal((await back.send('sync',access)).game,null)
