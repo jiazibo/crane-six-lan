@@ -163,8 +163,11 @@ function drawStart(u){
   startButton.disabled=u.starting
   startButton.textContent=u.starting?'正在发牌…':missing?'补 '+missing+' 位电脑 · 开始对局':'六人到齐 · 开始对局'
 }
+const pageTitle=document.title
 const game=require('./controller')({
   drawStart,
+  reducedMotion:()=>!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  turnTitle:prompt=>{document.title=prompt?'【'+prompt+'】'+pageTitle:pageTitle},
   roomHome(){
     if(voice){voice.reset();$('voiceToast').hidden=true}
     offline(false)

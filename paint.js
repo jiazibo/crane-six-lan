@@ -20,6 +20,12 @@ const self={label:'自己',fill:gold,ink,edge:gold,body:'#423526'}
 const coral={start:'#ff636b',end:'#ffbd83',edge:'#ff686f',ink:'#430516',pill:'#810927'}
 const jade={start:'#4de2bb',end:'#b3ffe1',edge:'#55efc5',ink:'#003932',pill:'#005141'}
 const places=['头游','二游','三游','四游','五游','末游']
+function turnPrompt(ui){
+  const v=ui.v,g=v?.game
+  if(!g || v.state!=='playing' || g.done || ui.dealing || ui.fast || g.turn!==v.me)return ''
+  if(T.pending(g))return g.tribute.phase==='choose'?'轮到你选贡':'轮到你还贡'
+  return '轮到你出牌'
+}
 function paint(ui,ctx,H,image,W=390) {
   const wide=W>H,mid=W/2
   ui.hits=[]
@@ -54,6 +60,7 @@ function paint(ui,ctx,H,image,W=390) {
   }
   const card=require('./deck')(ctx,rect,text,ui.court)
   const v=ui.v,g=v&&v.game,me=v?v.me:0
+  const prompt=turnPrompt(ui)
   const chat=!!ui.talking && ui.mode==='cloud'
   const speaking=i=>chat && ui.talking.has(i)
   function name(i) {return i===me?'我':(v&&v.seated[i]?(v.names?.[i]||names[i]):names[i])}
@@ -318,6 +325,32 @@ function paint(ui,ctx,H,image,W=390) {
     const label=warn?'压队友 · '+n+' 张':'出牌'+(n?'  '+n:'')
     button(x,y,w,h,label,'play',!n?'off':warn?'red':'gold')
   }
+  function turnBanner(){
+    const urgent=ui.seconds<=10,flash=ui.turnPulse||0
+    const y=wide?H-183:H-350
+    const edge=urgent?'#ff7964':'#ffdc73'
+    const fg=urgent?'#fffaf2':'#39220e'
+    const bg=urgent?gradient(y-16,32,'#ea452a','#ae1917'):gradient(y-16,32,'#fff0aa','#ffbd3c')
+    ctx.save()
+    ctx.shadowColor=edge
+    ctx.shadowBlur=5+flash*15
+    rect(mid-108,y-16,216,32,16,bg,urgent?'#ffd0b6':'#fff3bd',1.3)
+    ctx.restore()
+    const label=ui.seconds?prompt:'时间到'
+    text(label,mid-34,y,18,fg,750)
+    rect(mid+29,y-12,73,24,12,urgent?'#7f1117':'#473016')
+    text(ui.seconds?ui.seconds+' 秒':'超时',mid+65,y,16,'#fff9e9',700)
+    // Inward chevrons brighten twice. The words and time never blink out.
+    ctx.save()
+    ctx.lineWidth=3;ctx.strokeStyle=edge;ctx.lineJoin='round'
+    for(const sign of [-1,1])for(let k=0;k<2;k++){
+      const x=mid+sign*(122+10*k-flash*5)
+      ctx.globalAlpha=(k ? .36 : .72)+flash*.28
+      ctx.beginPath();ctx.moveTo(x+sign*6,y-7);ctx.lineTo(x,y)
+      ctx.lineTo(x+sign*6,y+7);ctx.stroke()
+    }
+    ctx.restore()
+  }
   function clockBadge(x,y,w,h){
     const self=g.turn===me,auto=!v.seated[g.turn] || (self && ui.fast)
     const urgent=!auto && ui.seconds<=5
@@ -330,6 +363,7 @@ function paint(ui,ctx,H,image,W=390) {
     }
   }
   function myStatus(x,y){
+    if(prompt)return
     if(g.turn===me)return clockBadge(x,y,78,20)
     const fin=g.finish.indexOf(me)
     const status=fin>=0?places[fin]:g.top && g.top.seat===me?'我已出牌':
@@ -343,14 +377,52 @@ function paint(ui,ctx,H,image,W=390) {
     const count=remaining(g.hand.length)
     return teams[me%2]+(count?' · '+count:'')
   }
+  // Only completed transfers are public. The recipient keeps the marker
+  // throughout the deal, even if that card has already been played.
+  function received(i){
+    const t=g.tribute
+    if(!t || ui.dealing || (t.phase!=='return' && t.phase!=='done'))return
+    for(const a of t.offers){
+      if(a.to===i)return a.card
+      if(a.from===i)return a.returnCard
+    }
+  }
+  function receipt(id,x,y,small=false){
+    const rank=C.value(id),suit=C.suit(id)
+    const label=rank>=13?C.faces[rank]+'王':C.suits[suit]+C.faces[rank]
+    const red=rank===14 || (rank<13 && (suit===1 || suit===3))
+    const w=small?32:34,h=small?18:22
+    rect(x-w/2,y-h/2+1,w,h,5,'#00181580')
+    rect(x-w/2,y-h/2,w,h,5,'#fff9e9','#d9b977')
+    text(label,x,y+.5,(small?14:16)-(rank>=13 || rank===8?2:0),red?'#b52431':'#152232',750)
+  }
+  function seatReceipt(i,x,y,status){
+    const id=received(i)
+    if(id==null)return
+    const seat=(i-me+6)%6,outer=seat===1 || seat===5
+    if(wide){
+      if(outer)receipt(id,x,y+39)
+      else receipt(id,x+(x<mid?-93:93),y)
+    }else{
+      receipt(id,x,outer?y-51:y+(status?76:55))
+    }
+  }
+  function myLabel(x,y,fg){
+    const id=received(me)
+    if(id==null)return text(myTeam(),x,y,13,fg,700)
+    const count=remaining(g.hand.length).replace(' ','')
+    text(teams[me%2]+count,x-18,y,count?12:13,fg,700)
+    receipt(id,x+28,y,true)
+  }
   function showMyInfo(x,y){
+    if(prompt)return myLabel(x,y,tones[me%2])
     if(g.top?.seat===me){
       litFrame(x-47,y-22,94,44,jade)
-      text(myTeam(),x,y-9,13,jade.ink,700)
+      myLabel(x,y-10,jade.ink)
       const rank=g.finish.indexOf(me)
       text(rank>=0?places[rank]:'我已出牌',x,y+9,13,jade.ink,700)
     }else{
-      text(myTeam(),x,y-9,13,tones[me%2],650)
+      myLabel(x,y-10,tones[me%2])
       myStatus(x,y+10)
     }
   }
@@ -388,6 +460,7 @@ function paint(ui,ctx,H,image,W=390) {
       rect(statusX-w/2,statusY-8.5,w,17,7,palette.pill)
       text('已出牌',statusX,statusY+.5,wide?11:12,'#fffaf0',700)
     }else if(passed)text('过牌',statusX,statusY,12,muted,650)
+    seatReceipt(i,x,y,active || owner || passed)
   }
   function wideBoard(online){
     const bottom=H-163
@@ -571,6 +644,7 @@ function paint(ui,ctx,H,image,W=390) {
       text(mine?'你先出牌':name(g.turn)+' 先出牌',mid,center+3,22,cream,700,'center',true)
     }
     if(g.done){ui.hits=[];return}
+    if(prompt)turnBanner()
     if(wide){
       wideActions(mine,pending,online)
       hand(ui.layout?ui.layout.order:g.hand,base,g.level)
@@ -590,7 +664,8 @@ function paint(ui,ctx,H,image,W=390) {
     }else{
       if(g.top?.seat===me)showMyInfo(64,base-38)
       else{
-        text('我 · '+myTeam(),21,base-36,14,tones[me%2],650,'left')
+        if(received(me)!=null)myLabel(64,base-36,tones[me%2])
+        else text('我 · '+myTeam(),21,base-36,14,tones[me%2],650,'left')
         myStatus(201,base-36)
       }
       link(ui.fast?'取消托管':'托管',339,base-36,'auto',ui.fast?gold:muted,75)
@@ -765,4 +840,5 @@ function paint(ui,ctx,H,image,W=390) {
     text(ui.notice,mid,y+(wide?18:24),14,cream,600)
   }
 }
+paint.turnPrompt=turnPrompt
 module.exports=paint

@@ -139,7 +139,11 @@ test('横竖屏下按本人阵营提示压队友，自己、对手、无效选�
       if(warn)assert(labels.includes('压队友 · '+ids.length+' 张'))
       assert.equal(ui.hits.filter(h=>h.act==='play').length,ids.length?1:0)
       assert.equal(labels.filter(s=>s==='60 秒').length,1)
-      assert(texts.find(t=>t.s==='60 秒').y>height*.55)
+      const clock=texts.find(t=>t.s==='60 秒')
+      const prompt=texts.find(t=>t.s==='轮到你出牌')
+      const actions=ui.hits.find(h=>h.act==='hint')
+      assert.equal(prompt.y,clock.y)
+      assert(clock.y<actions.y-15 && clock.y>actions.y-40)
     }
     for(let d=1;d<=5;d++){
       const top={seat:(me+d)%6,...C.identify([2],0)}
@@ -277,4 +281,59 @@ test('横竖屏昵称按长度缩放，过牌保留整框高亮，压牌转移�
     g.top=null;g.turn=0
     draw(null)
   }
+})
+test('本人回合在按钮上方显示唯一倒计时，最后十秒转红，托管、发牌、旁家与结算不提示',()=>{
+  const r=full(),v=R.view(r,'me',100)
+  const ui={mode:'cloud',v,seconds:11,chosen:[]}
+  v.game.turn=v.me
+  const draw=(w,h)=>{
+    const texts=[]
+    const ctx=new Proxy({fillText(s,x,y){texts.push({s,x,y,color:this.fillStyle})},
+      createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]||(()=>{})})
+    paint(ui,ctx,h,null,w)
+    return texts
+  }
+  for(const [w,h] of [[390,645],[390,844],[708,382],[1060,382]]){
+    ui.seconds=11
+    const banner=()=>draw(w,h).filter(t=>t.s==='轮到你出牌')
+    const [normal]=banner()
+    assert(normal)
+    assert.equal(normal.color,'#39220e')
+    ui.seconds=10
+    assert.equal(banner()[0].color,'#fffaf2')
+    assert(!ui.hits.some(a=>normal.x>=a.x && normal.x<a.x+a.w && normal.y>=a.y && normal.y<a.y+a.h))
+    ui.fast=true;assert.equal(banner().length,0);ui.fast=false
+    ui.dealing={progress:.1};assert.equal(banner().length,0);ui.dealing=null
+    v.game.turn=1;assert.equal(banner().length,0);v.game.turn=v.me
+    v.game.tribute={phase:'choose'}
+    assert.equal(paint.turnPrompt(ui),'轮到你选贡')
+    v.game.tribute.phase='return'
+    assert.equal(paint.turnPrompt(ui),'轮到你还贡')
+    v.game.tribute=null
+    v.state='finished';assert.equal(paint.turnPrompt(ui),'');v.state='playing'
+  }
+})
+test('回合高亮只在切换时播放，重复同步不重播，后台收到牌桌更新时改变标签提醒',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:100})
+  const r=full(),labels=[]
+  const game=create({online:true,read(){},save(){},call:async()=>({room:R.view(r,'me')}),
+    turnTitle:label=>labels.push(label)})
+  t.after(()=>game.stop())
+  await game.join(r.code)
+  assert.deepEqual(labels,['轮到你出牌'])
+  t.mock.timers.tick(350)
+  assert(game.u.turnPulse>.9)
+  t.mock.timers.tick(1100)
+  assert.equal(game.u.turnPulse,0)
+  await game.join(r.code);t.mock.timers.tick(350)
+  assert.equal(game.u.turnPulse,0)
+  assert.equal(labels.length,1)
+  R.move(r,[r.game.hands[0][0]],Date.now());r.rev++
+  game.receive(R.view(r,'me'));assert.equal(labels.at(-1),'')
+  game.hide()
+  for(let i=1;i<6;i++){R.move(r,[],Date.now());r.rev++;game.receive(R.view(r,'me'))}
+  assert.equal(labels.at(-1),'轮到你出牌')
+  game.show()
+  await game.action('auto');assert.equal(labels.at(-1),'')
+  await game.action('auto');assert.equal(labels.at(-1),'轮到你出牌')
 })

@@ -58,6 +58,7 @@ function act(g,ids) {
     if(!returns(g.hands[g.turn],g.level).includes(ids[0])) throw Error('这张牌不能还贡')
     const a=t.offers[t.index]
     take(g,g.turn,a.from,ids[0])
+    a.returnCard=ids[0]
     t.index++
     if(t.index===t.offers.length) {t.phase='done';g.turn=t.offers[0].from}
     else g.turn=t.receivers[t.index]

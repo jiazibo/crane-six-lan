@@ -43,6 +43,18 @@ function create(platform) {
   let requestId=0,failures=0,recovering=false
   let busyAction='',waitingStart=null,waitingExit=null
   let clockTimer,frame=null,deadline=0,pausedAt=0
+  let lastPrompt='',pulseStart=null
+  function updatePrompt(now){
+    const prompt=paint.turnPrompt(u)
+    if(lastPrompt!==prompt){
+      lastPrompt=prompt
+      pulseStart=prompt && visible && !platform.reducedMotion?.()?now:null
+      if(platform.turnTitle)platform.turnTitle(prompt)
+    }
+    const elapsed=now-pulseStart
+    if(pulseStart!==null && elapsed>=1400)pulseStart=null
+    u.turnPulse=pulseStart===null?0:Math.sin(Math.PI*elapsed/700)**2
+  }
   function stopDrawing(){
     clearTimeout(clockTimer)
     if(frame!==null)cancelAnimationFrame(frame)
@@ -51,20 +63,23 @@ function create(platform) {
   // Visual refreshes never submit a move, poll the room or touch saved cards.
   function refresh(){
     frame=null
-    if(!visible || !u.v)return
+    if(!u.v)return
     const now=Date.now(),left=Math.max(0,deadline-now)
     // The first deadline includes the deal. A resync only advances the same animation.
     const extra=left-u.v.turnMs
     u.dealing=u.v.state==='playing' && extra>0 && Number.isInteger(u.v.game.drawFirst)
       ?{progress:Math.max(0,1-extra/R.DEAL_MS)}:null
     u.seconds=Math.ceil(Math.min(left,u.v.turnMs??left)/1000)
+    updatePrompt(now)
+    if(!visible)return
     if(u.motion){
       u.motion.progress=Math.min(1,Math.max(0,(now-u.motion.start)/u.motion.duration))
       if(u.motion.progress>=1)u.motion=null
     }
     render()
-    if((u.motion || u.dealing) && typeof requestAnimationFrame==='function')frame=requestAnimationFrame(refresh)
-    else if(u.motion || u.dealing)clockTimer=setTimeout(refresh,u.dealing?Math.min(32,extra):32)
+    const moving=u.motion || u.dealing || pulseStart!==null
+    if(moving && typeof requestAnimationFrame==='function')frame=requestAnimationFrame(refresh)
+    else if(moving)clockTimer=setTimeout(refresh,u.dealing?Math.min(32,extra):32)
     else if(left && u.v.state==='playing')clockTimer=setTimeout(refresh,(left-1)%1000+1)
   }
   function present(v,old){
@@ -251,7 +266,8 @@ function create(platform) {
   function home(){
     stopDrawing();u.motion=null;u.dealing=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
-    u.editing=false;u.undo=[];u.layout=null;u.beforeArrange=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice='';render()
+    u.editing=false;u.undo=[];u.layout=null;u.beforeArrange=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice=''
+    updatePrompt(Date.now());render()
   }
   function leaveHome(info){
     if(info.closed)platform.save('ticket_'+info.code,null)
@@ -421,7 +437,7 @@ function create(platform) {
       case 'hint':hint(g);break
       case 'clear':clear();break
       case 'speed':u.speed=!u.speed;schedule(100);break
-      case 'auto':u.fast=!u.fast;clear();schedule(200);break
+      case 'auto':u.fast=!u.fast;clear();stopDrawing();refresh();schedule(200);return
       case 'rules':case 'score':u.panel=act;break
       case 'log':endGesture();u.panel='log';u.logOffset=0;u.notice='';break
       case 'logPage':
