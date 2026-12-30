@@ -7,11 +7,12 @@ function browser(){
   R.begin(room,Date.now(),()=>.034)
   const elements={},events={},style={paddingTop:0,paddingBottom:0,paddingLeft:0,paddingRight:0}
   const traces=[]
+  const viewport={addEventListener:(k,cb)=>{events['visual'+k]=cb}}
   const ctx=new Proxy({translate:(...v)=>traces.push(v),createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]||(()=>{})})
   const element=k=>elements[k] ||= {style:{},getContext:()=>ctx,hidden:true,
     getBoundingClientRect(){return {left:40,top:6,width:parseFloat(this.style.width),height:parseFloat(this.style.height)}}}
   const sim=vm.createContext({
-    window:{PointerEvent:class{},addEventListener:(k,cb)=>{events[k]=cb}},innerWidth:390,innerHeight:844,devicePixelRatio:2,
+    window:{visualViewport:viewport,PointerEvent:class{},addEventListener:(k,cb)=>{events[k]=cb}},innerWidth:390,innerHeight:844,devicePixelRatio:2,
     document:{getElementById:element,querySelector:element,addEventListener(){}},getComputedStyle:()=>style,
     localStorage:{getItem:k=>k==='craneLan_local'?JSON.stringify(room):null,setItem(){}},
     URLSearchParams,Image:class{},location:{search:''},crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout})
@@ -35,7 +36,7 @@ function browser(){
   }
   function tap(hit){point(typeof hit==='string'?find(hit):hit);canvas.onpointerup()}
   const cards=()=>game.u.hits.filter(h=>h.act==='card')
-  return {game,canvas,start:element('startGame'),resize,cards,find,tap,point,traces}
+  return {game,canvas,viewport,events,style,start:element('startGame'),resize,cards,find,tap,point,traces}
 }
 test('竖屏转横屏再转回，手牌、选中组、手动拖动和倒计时保持正确',async()=>{
   const {game,cards,resize,tap,point,canvas}=browser()
@@ -152,4 +153,45 @@ test('牌谱可用鼠标滚轮与触摸拖动，旧存档按原手序显示，�
     assert.equal(handled,1)
     assert.equal(game.u.v.game.step,40)
   }finally{game.stop()}
+})
+test('iPhone 竖屏安全区铺满背景，工具栏变化后手牌和开局按钮仍可准确点击',async t=>{
+  const {game,canvas,viewport,events,style,cards,find,start,resize}=browser()
+  t.after(()=>game.stop())
+  await game.action('practice')
+  const {u}=game
+  const room=R.create('me','456789',Date.now())
+  const table=u.v
+  for(const [width,height,top,bottom] of [[390,844,47,34],[393,659,0,34],[375,592,0,0],[430,932,59,34],[390,712,0,0]]){
+    Object.assign(viewport,{width,height,scale:1})
+    Object.assign(style,{paddingTop:top,paddingBottom:bottom})
+    events.visualresize()
+    assert.equal(canvas.style.position,'fixed')
+    assert.equal(canvas.style.top,'0px')
+    assert.equal(parseFloat(canvas.style.width),width)
+    assert.equal(parseFloat(canvas.style.height),height)
+    assert.equal(canvas.height,height*2)
+    assert.equal(u.insetTop,top)
+    assert(Math.abs(u.bleedBottom*u.yScale-bottom)<.001)
+    const hit=cards().at(-1),b=canvas.getBoundingClientRect()
+    const lower=top+(hit.y+hit.h)*u.yScale
+    assert(lower<=height-bottom && lower>height-bottom-14)
+    const touch={clientX:b.left+(hit.x+25)*width/390,clientY:b.top+lower-4}
+    canvas.onpointerdown(touch);canvas.onpointerup()
+    assert.deepEqual([...u.chosen],[hit.arg])
+    await game.action('clear')
+    u.v=R.view(room,'me');events.visualresize()
+    const btn=find('start')
+    assert(Math.abs(parseFloat(start.style.top)-b.top-top-btn.y*u.yScale)<.001)
+    assert(Math.abs(parseFloat(start.style.height)-btn.h*u.yScale)<.001)
+    u.v=table
+  }
+  u.v.game.hand=u.v.game.hand.slice(0,12)
+  u.layout.order=u.v.game.hand
+  events.visualresize()
+  assert.equal(cards().length,12)
+  assert.equal(cards().at(-1).y+84,712-11)
+  Object.assign(viewport,{width:844,height:390})
+  resize(844,390,47,21)
+  assert.equal(canvas.style.position,'')
+  assert.equal(u.bleedBottom,0)
 })

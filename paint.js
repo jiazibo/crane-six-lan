@@ -103,19 +103,22 @@ function paint(ui,ctx,H,image,W=390) {
   const v=ui.v,preview=ui.preview,me=v?v.me:0
   const g=preview && ui.panel!=='log'?preview.game:v?.game
   const prompt=turnPrompt(ui)
+  const bleedTop=ui.bleedTop||0,bleedBottom=ui.bleedBottom||0
+  const portraitBase=H-((g?.partner?.hand||g?.hand)?.length<=14?95:183)
   const chat=!!ui.talking && ui.mode==='cloud' && !v?.spectator
   const viewers=ui.watchers?' · 观战 '+ui.watchers:''
   const lobbyInfo=n=>'入座 '+n+'/6 · '+(ui.watchers?ui.watchers+' 人观战':'观战可见六家手牌')
   const speaking=i=>chat && ui.talking.has(i)
   function name(i) {return i===me?'我':(v&&v.seated[i]?(v.names?.[i]||names[i]):names[i])}
   function backdrop(home) {
-    rect(0,0,W,H,0,gradient(0,H,skin.surface,skin.base))
+    const height=H+bleedTop+bleedBottom
+    rect(0,-bleedTop,W,height,0,gradient(-bleedTop,height,skin.surface,skin.base))
     if(!image)return
     ctx.save()
     if(!home){
-      const s=Math.max(W,H)
+      const s=Math.max(W,height)
       ctx.globalAlpha=skin.light ? .09 : .15
-      ctx.drawImage(image,(W-s)/2,(H-s)/2,s,s)
+      ctx.drawImage(image,(W-s)/2,(height-s)/2-bleedTop,s,s)
     }else if(wide){
       const w=W*.56,x=skin.left?0:W-w,s=Math.max(w,H)
       ctx.drawImage(image,x+(w-s)/2,(H-s)*.42,s,s)
@@ -124,9 +127,9 @@ function paint(ui,ctx,H,image,W=390) {
       shade.addColorStop(0,skin.base+'00');shade.addColorStop(1,skin.base)
       rect(skin.left?a:0,0,skin.left?W-a:a,H,0,shade)
     }else{
-      const h=H*.62,s=Math.max(W,h)
-      ctx.drawImage(image,(W-s)/2,(h-s)*.44,s,s)
-      rect(0,h*.69,W,H-h*.69,0,gradient(h*.69,h*.31,skin.base+'00',skin.base))
+      const h=H*.62,s=Math.max(W,h+bleedTop)
+      ctx.drawImage(image,(W-s)/2,(h+bleedTop-s)*.44-bleedTop,s,s)
+      rect(0,h*.69,W,H+bleedBottom-h*.69,0,gradient(h*.69,h*.31,skin.base+'00',skin.base))
     }
     ctx.restore()
   }
@@ -136,7 +139,7 @@ function paint(ui,ctx,H,image,W=390) {
     const w=wide?Math.min(W-36,782):366,h=Math.min(H-14,wide?490:690)
     const x=mid-w/2,y=(H-h)/2,gap=wide?12:10
     const cw=(w-gap*(cols-1))/cols,ch=(h-82-gap*(rows-1))/rows
-    rect(0,0,W,H,0,skin.base)
+    rect(0,-bleedTop,W,H+bleedTop+bleedBottom,0,skin.base)
     text('切换主题',x+3,y+24,22,cream,750,'left',skin.serif)
     link('返回',x+w-32,y+24,'close',gold,62)
     Themes.all.forEach((item,i)=>{
@@ -319,7 +322,7 @@ function paint(ui,ctx,H,image,W=390) {
       const space=gaps.reduce((a,b)=>a+b,0)
       const gap=Math.min(width+3,(W-width-20-space)/Math.max(1,row.length-1))
       let x=(W-width-(row.length-1)*gap-space)/2
-      const y=wide?base:base+idx*88+(rows.length===1?41:0)
+      const y=wide?base:base+idx*88
       const strips=[]
       row.forEach((c,j)=>{
         x+=gaps[j]
@@ -415,7 +418,7 @@ function paint(ui,ctx,H,image,W=390) {
   }
   function turnBanner(){
     const urgent=ui.seconds<=10,flash=ui.turnPulse||0
-    const y=wide?H-183:H-350
+    const y=wide?H-183:portraitBase-167
     const edge=urgent?'#ff7964':skin.light?skin.accent:skin.angular?skin.trim:'#ffdc73'
     const fg=urgent?'#fffaf2':skin.angular?skin.onPrimary:'#39220e'
     const bg=urgent?gradient(y-16,32,'#ea452a','#ae1917'):skin.angular?gradient(y-16,32,skin.primary,skin.end):gradient(y-16,32,'#fff0aa','#ffbd3c')
@@ -641,7 +644,7 @@ function paint(ui,ctx,H,image,W=390) {
       const y=d===0?H-52:d===3?68:d===2||d===4?80:138+(H-382)*.55
       return {x,y}
     }
-    return {x:[195,41,116,195,274,349][d],y:d===0?H-139:d===1||d===5?130:94}
+    return {x:[195,41,116,195,274,349][d],y:d===0?portraitBase+44:d===1||d===5?130:94}
   }
   function playedCards(center) {
     const {seat,kind}=g.top,ids=C.sort(g.top.ids,g.level)
@@ -771,7 +774,7 @@ function paint(ui,ctx,H,image,W=390) {
   }
   function table() {
     const online=ui.mode==='cloud'
-    const base=wide?H-92:H-183,center=wide?(H-85)/2:(174+base-147)/2
+    const base=wide?H-92:portraitBase,center=wide?(H-85)/2:(174+base-147)/2
     const mine=g.turn===me && !preview
     if(wide)wideBoard(online)
     else{

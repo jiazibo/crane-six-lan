@@ -231,8 +231,8 @@ function drawVoice(u){
   const r=canvas.getBoundingClientRect(),scale=r.width/u.width,wide=u.width>390
   const table=u.v.state==='playing'||u.motion
   const x=wide?u.width-239:60,y=wide && table?19:25
-  Object.assign(bar.style,{left:(r.left+x*scale)+'px',top:(r.top+(y-17)*scale)+'px',
-    transform:'scale('+scale+')'})
+  Object.assign(bar.style,{left:(r.left+x*scale)+'px',top:(r.top+u.insetTop+(y-17)*u.yScale)+'px',
+    transform:'scale('+scale+','+u.yScale+')'})
 }
 if(voice)document.addEventListener('click',e=>{
   if(game.u.mode==='cloud' && !document.hidden && !bar.contains(e.target))voice.unlock()
@@ -245,8 +245,8 @@ function drawStart(u){
   if(!hit)return
   const r=canvas.getBoundingClientRect(),scale=r.width/u.width
   Object.assign(startButton.style,{
-    left:(r.left+scale*hit.x)+'px',top:(r.top+scale*hit.y)+'px',
-    width:scale*hit.w+'px',height:scale*hit.h+'px',fontSize:16*scale+'px',borderRadius:12*scale+'px'
+    left:(r.left+scale*hit.x)+'px',top:(r.top+u.insetTop+u.yScale*hit.y)+'px',
+    width:scale*hit.w+'px',height:u.yScale*hit.h+'px',fontSize:16*scale+'px',borderRadius:12*scale+'px'
   })
   const missing=u.v.seated.filter(x=>!x).length
   startButton.disabled=u.starting
@@ -280,37 +280,51 @@ if(typeof navigator!=='undefined')navigator.connection?.addEventListener?.('chan
 function fit(){
   const style=getComputedStyle(document.body)
   const px=k=>parseFloat(style[k])||0
-  const width=Math.max(1,innerWidth-px('paddingLeft')-px('paddingRight'))
-  const height=Math.max(1,innerHeight-px('paddingTop')-px('paddingBottom'))
-  const wide=width>height
+  const viewport=window.visualViewport
+  const visual=viewport && Math.abs((viewport.scale||1)-1)<.01
+  const vw=visual && viewport.width || innerWidth
+  const vh=visual && viewport.height || innerHeight
+  const width=Math.max(1,vw-px('paddingLeft')-px('paddingRight'))
+  const height=Math.max(1,vh-px('paddingTop')-px('paddingBottom'))
+  const phone=vw<=500 && vh>=vw
+  const wide=!phone && width>height
   let w,h,W
   if(wide){
-    // Use the same logical units for the artwork, native start button and taps.
     w=Math.min(width,1320,height*1060/382)
     h=Math.min(height,820,w*640/708)
     W=Math.max(708,382*w/h)
   }else{
-    h=Math.min(height-(width>600?30:0),980)
-    w=Math.min(width,470,h*390/645)
+    h=phone?vh:Math.min(height-(width>600?30:0),980)
+    w=phone?width:Math.min(width,470,h*390/645)
     W=390
   }
+  // Paint to both physical edges. Only the interactive area avoids the
+  // sensor housing and the home gesture, including in embedded browsers.
+  const top=phone?px('paddingTop'):0,bottom=phone?px('paddingBottom'):0
+  const content=Math.max(1,h-top-bottom)
+  const H=phone?Math.max(645,content*W/w):h*W/w
   const dpr=Math.min(3,devicePixelRatio||1)
-  canvas.style.width=w+'px';canvas.style.height=h+'px'
+  Object.assign(canvas.style,{width:w+'px',height:h+'px',position:phone?'fixed':'',
+    top:phone?'0px':'',left:phone?px('paddingLeft')+'px':'',boxShadow:phone?'none':''})
   canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
   const ctx=canvas.getContext('2d')
-  const H=h*W/w
-  ctx.scale(canvas.width/W,canvas.height/H)
+  const u=game.u
+  u.insetTop=top;u.yScale=content/H
+  u.bleedTop=top/u.yScale;u.bleedBottom=bottom/u.yScale
+  ctx.scale(canvas.width/W,canvas.height/h*u.yScale)
+  if(top)ctx.translate(0,u.bleedTop)
   game.setScreen(ctx,H,W)
 }
 fit()
 game.appearance(require('./themes').assets(game,path=>'/'+path,()=>new Image(),document.body?.style))
 const court=new Image();court.onload=()=>game.court(court);court.src='/court.png'
 window.addEventListener('resize',fit)
+window.visualViewport?.addEventListener?.('resize',fit)
 window.addEventListener('orientationchange',()=>setTimeout(fit,160))
 window.addEventListener('pageshow',fit)
 function point(e,act){
   const r=canvas.getBoundingClientRect(),scale=game.u.width/r.width
-  game[act]((e.clientX-r.left)*scale,(e.clientY-r.top)*scale)
+  game[act]((e.clientX-r.left)*scale,(e.clientY-r.top-game.u.insetTop)/game.u.yScale)
 }
 canvas.onpointerdown=e=>{
   if(e.isPrimary===false)return
@@ -324,7 +338,7 @@ canvas.onwheel=e=>{
   if(game.u.panel!=='log')return
   e.preventDefault()
   const {step,rows}=game.u.logMetrics
-  const unit=e.deltaMode===2?rows*step:e.deltaMode===1?step:game.u.width/canvas.getBoundingClientRect().width
+  const unit=e.deltaMode===2?rows*step:e.deltaMode===1?step:1/game.u.yScale
   game.scrollLog(e.deltaY*unit)
 }
 if(!window.PointerEvent && canvas.addEventListener){
@@ -338,7 +352,7 @@ if(!window.PointerEvent && canvas.addEventListener){
 }
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){if(voice)voice.reset();game.hide()}
-  else {game.show();if(game.u.mode==='cloud')wake()}
+  else {fit();game.show();if(game.u.mode==='cloud')wake()}
 })
 window.addEventListener('pageshow',e=>{
   if(e.persisted){game.show();if(game.u.mode==='cloud')wake()}
