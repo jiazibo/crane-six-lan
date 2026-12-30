@@ -153,6 +153,59 @@ function automatic(hand,level,useWild=false){
   result.pairedWild=groups.some(ids=>ids.some(c=>C.wild(c,level)))
   return result
 }
+// Collapse equivalent deck copies by suit and high card. Inspect alternative
+// physical copies so a loose duplicate can spare a saved group.
+const flushCache=new WeakMap()
+function flushes(hand,level,layout){
+  if(hand.length<5)return []
+  const groups=layout?.groups||[]
+  const key=level+'|'+hand.join(',')+'|'+groups.join('/')
+  const cached=flushCache.get(layout)
+  if(cached?.key===key)return cached.list
+  const byRun=new Map(),seen=new Set()
+  for(const candidate of C.moves(hand,level)){
+    if(candidate.kind!=='同花顺'||candidate.uses>1)continue
+    const cards=candidate.ids.slice().sort((a,b)=>a-b).join(',')
+    if(seen.has(cards))continue
+    seen.add(cards)
+    // With a wild, both ends can represent the same five cards. Match the
+    // actual play validator, which always awards the highest legal run.
+    const m=C.identify(candidate.ids,level)
+    if(m?.kind!=='同花顺'||m.uses>1)continue
+    const suit=C.suit(m.ids.find(c=>!C.wild(c,level)))
+    const run=suit+'/'+m.high
+    const {ids,as}=slots(m,level)
+    // A heart level card in its printed position needs no substitution.
+    const uses=suit===1 && as[0]===C.faces[level]?0:m.uses
+    const prior=byRun.get(run)
+    if(prior && prior.uses<=uses)continue
+    const copies=ids.map(id=>hand.filter(c=>c%54===id%54))
+    let pick,split=Infinity,exact=false
+    function visit(chosen){
+      if(exact)return
+      if(chosen.length<5){
+        for(const card of copies[chosen.length])visit(chosen.concat(card))
+        return
+      }
+      let breaks=0,whole=false
+      for(const group of groups){
+        const n=group.filter(id=>chosen.includes(id)).length
+        if(n && n<group.length)breaks++
+        if(n===5 && n===group.length)whole=true
+      }
+      if(breaks<split || whole){pick=chosen;split=breaks;exact=whole}
+    }
+    visit([])
+    const span=C.faces[(m.high-4+13)%13]+'–'+C.faces[m.high]
+    byRun.set(run,{ids:pick,high:m.high,suit,uses,split,
+      label:C.suits[suit]+span+(uses?' · 配'+as[0]:'')})
+  }
+  const list=[...byRun.values()].sort((a,b)=>a.uses-b.uses || a.split-b.split ||
+    a.high-b.high || a.suit-b.suit)
+  if(layout)flushCache.set(layout,{key,list})
+  return list
+}
+
 function summary(layout,level){
   const singles=layout.order.length-layout.groups.flat().length
   const bombs=layout.groups.filter(ids=>C.identify(ids,level)?.bomb).length
@@ -323,4 +376,4 @@ function dropSlot(hits,x,y) {
   const end=line[line.length-1]
   return {slot:cards.indexOf(end)+1,x:end.x+end.w,y:row}
 }
-module.exports={plain,automatic,hints,label,summary,reconcile,move,ungroup,dropSlot}
+module.exports={plain,automatic,flushes,hints,label,summary,reconcile,move,ungroup,dropSlot}

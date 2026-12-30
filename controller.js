@@ -466,6 +466,20 @@ function create(platform) {
       R.move(u.saved,ids,Date.now());localUpdate()
     } catch(e) {toast(e.message)}
   }
+  function findFlush(g){
+    if(!g || u.v.state!=='playing' || !u.layout || u.fast || u.editing || u.panel ||
+       u.preview || u.dealing || g.done || g.partner || T.pending(g))return
+    const list=A.flushes(g.hand,g.level,u.layout)
+    if(!list.length)return toast('当前没有同花顺')
+    const current=list.findIndex(m=>u.chosen.length===5 && m.ids.every(id=>u.chosen.includes(id)))
+    if(current===0 && list.length===1){clear();u.notice='';render();return}
+    const i=(current+1)%list.length,m=list[i]
+    clear()
+    u.chosen=m.ids.slice()
+    const warning=m.split?' · 出牌会拆组':''
+    const blocked=g.turn===u.v.me && g.top && !C.identify(m.ids,g.level,g.top)
+    toast((i+1)+'/'+list.length+'  '+m.label+warning+(blocked?' · 压不住':''))
+  }
   function hint(g) {
     if(T.pending(g)) {
       const t=g.tribute
@@ -551,6 +565,7 @@ function create(platform) {
       case 'pass':return submit([])
       case 'play':if(u.chosen.length)return submit(u.chosen.slice());return
       case 'offer':u.chosen=[arg];break
+      case 'flush':return findFlush(g)
       case 'hint':hint(g);break
       case 'clear':clear();break
       case 'speed':u.speed=!u.speed;schedule(100);break
