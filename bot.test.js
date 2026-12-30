@@ -34,8 +34,14 @@ test('开局不为普通大单拆炸，敌方剩一张时主动夺回出牌权',
   assert.equal(play([12,25,51,38,2,4,6,8,10],[],[9]).high,10)
   assert.equal(play([52,53,106,107,160,161,1,4,17,30,11],[],[51]),null)
 })
-test('残局用炸弹控牌后走完，连续多炸也能主动出击',()=>{
-  assert.equal(play([3,16,29,42,1]).bomb,4)
+test('常规残局先走小牌留炸收尾，只有炸弹时仍然正常出牌',()=>{
+  assert.deepEqual(play([3,16,29,42,1]).ids,[1])
+  assert.deepEqual(play([3,16,29,42,1,14]).ids,[1,14])
+  assert.deepEqual(play([1,2,3,4,5,8]).ids,[8])
+  assert.deepEqual(play([3,16,29,42,4],[],[2]).ids,[4])
+  assert.equal(play([3,16,29,42,1],[],[52]),null)
+  assert.equal(play([3,16,29,42,1],[1]).bomb,4)
+  assert.equal(play([3,16,29,42,1],[9,10,10,10,1],[52]).bomb,4)
   assert.equal(play([1,14,27,40,3,16,29,42,4,17,30,43],[],[53]).bomb,4)
   assert.equal(play([52,53,106,107,160,161],[],[1,14,27,40]).kind,'六王炸')
 })
@@ -99,4 +105,15 @@ test('队友走完时电脑让牌，其他人都过后按接风规则交给有�
   }
   assert.equal(g.turn,2)
   assert.equal(g.top,null)
+})
+test('常规首出一炸一散先出散牌，跟单有多个散单先用最小能压住的',()=>{
+  for(let a=1;a<=12;a++)for(let b=1;b<=12;b++){
+    if(a===b)continue
+    assert.deepEqual(play([a,a+13,a+26,a+39,b]).ids,[b])
+    assert.deepEqual(play([a,b]).ids,[Math.min(a,b)])
+  }
+  assert.deepEqual(play([2,4],[],[1]).ids,[2])
+  assert.deepEqual(play([4,17,7],[],[3]).ids,[7])
+  assert.deepEqual(play([1,53]).ids,[1])
+  assert.deepEqual(play([4,17,53]).ids,[4,17])
 })

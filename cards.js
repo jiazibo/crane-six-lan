@@ -88,8 +88,11 @@ function identify(ids,l,top=null) {
   if(!possible.length) return null
   return possible.find(p=>p.bomb===possible[0].bomb && beats(p,top)) || null
 }
-function hints(hand,l,top,candidates=moves(hand,l,top)) {
+function hints(hand,l,top,candidates=moves(hand,l,top),loose=hand) {
   const counts=faces.map((_,r)=>hand.filter(c=>value(c)===r).length)
+  // A copy outside a saved group is a free single, even if that rank also
+  // occurs in a saved pair, run or bomb. Count only ungrouped copies here.
+  const singles=loose===hand?counts:faces.map((_,r)=>loose.filter(c=>value(c)===r).length)
   const seen=new Set(),results=[]
   for(const c of candidates) {
     const key=c.ids.slice().sort((a,b)=>a-b).join(',')
@@ -100,8 +103,9 @@ function hints(hand,l,top,candidates=moves(hand,l,top)) {
     let cost=m.bomb*100 + m.high + m.uses*5 - (top?0:m.ids.length*4)
     if(m.ids.length===hand.length) cost=-1000
     else if(!m.bomb) for(const id of m.ids) {
-      if(counts[value(id)]>=4 && !wild(id,l)) cost+=12
-      if(m.ids.length===1 && counts[value(id)]>1) cost+=10
+      const n=(m.ids.length===1?singles:counts)[value(id)]
+      if(n>=4 && !wild(id,l))cost+=12
+      if(m.ids.length===1 && n>1)cost+=20
     }
     results.push({m,cost})
   }

@@ -136,13 +136,14 @@ function tactic(m,v,t,last){
   // Avoid giving a close opponent an uncontested lead after a partner passes.
   if(top && !m.bomb && !last && counts[top.seat]<=5 && counts[top.seat]>0)cost-=m.high*.5
   if(last){
-    // Take control first, then shed the entire remaining group.
+    // Keep a strong finish; use high cards early only to cover a real threat.
     cost-=16
-    if(firm && !last.bomb)cost-=m.bomb?52:26
-    // Covering normally and keeping a final bomb gives another way back in.
-    else if(last.bomb)cost-=top && !m.bomb?48:12
-    else if(!m.bomb)cost-=m.high*.95
-    if(last.ids.length===1 && last.high<10 && !firm)cost+=6
+    if(last.bomb)cost-=top && !m.bomb?48:12
+    else if(m.bomb)cost-=52
+    else if(t.urgent || t.block || t.danger===1){
+      cost-=firm?26:m.high*.95
+      if(last.ids.length===1 && last.high<10 && !firm)cost+=6
+    }else cost+=m.high*.7
   }
   return cost
 }
@@ -172,7 +173,13 @@ function choose(v){
   const choices=options(base,l,top)
   if(!choices.length)return []
   const plans=Team.rescue(v,team,base)
-  const safeNatural=choices.some(m=>!m.uses && !m.bomb && damage(m,base,l)<15)
+  const ordinary=choices.filter(m=>!m.uses && !m.bomb && damage(m,base,l)<15)
+  const safeNatural=ordinary.length>0
+  // A bomb is a last resort. Keep the option to intercept a short opponent
+  // if an ordinary play would let them unload their whole hand.
+  const threatened=k=>k<=2 && t.order.some(s=>s%2!==v.turn%2 && counts[s]===k)
+  const blockBomb=t.urgent || (top ? threatened(top.ids.length) :
+    safeNatural && ordinary.every(m=>threatened(m.ids.length)))
   const remaining=planner(base.cards,l)
   const hold=remaining([])
   // Converting control cards into the lead is valuable if the rest can follow.
@@ -189,6 +196,9 @@ function choose(v){
     }
     const broken=damage(m,base,l)
     const support=Team.support(v,t,team,m,broken,plans)*(last ? .25 : 1)
+    if(m.bomb && !blockBomb && support>=0){
+      if(safeNatural || (top && last && !last.bomb))continue
+    }
     const cost=remaining(m.ids)+broken+tactic(m,v,t,last)+support
     if(top && !last && !t.urgent){
       if(m.bomb && support>=0 && !chain && hand.length>12 && t.danger>4 && counts[top.seat]>5)continue
@@ -196,6 +206,18 @@ function choose(v){
       if(!chain && cost>hold+6 && !t.block && t.danger>4 && counts[top.seat]>5)continue
     }
     if(cost<lowest){lowest=cost;best=m}
+  }
+  // Once the tactic is a single, use the cheapest loose card. Avoid
+  // spoiling a planned finish or spending the card reserved for a teammate.
+  if(best?.kind==='单张' && !t.urgent && !threatened(1) && !plans.length){
+    const loose=ordinary.filter(m=>m.kind==='单张' && base.n[rank(m.ids[0])]===1)
+    const small=loose.reduce((a,b)=>!a || b.high<a.high?b:a,null)
+    if(small && small!==best){
+      const after=m=>C.identify(hand.filter(id=>id!==m.ids[0]),l)
+      const last=after(best),other=after(small)
+      if((!last || (other && other.bomb>=last.bomb)) &&
+          remaining(small.ids)<=remaining(best.ids)+2)return small.ids
+    }
   }
   return best?best.ids:[]
 }

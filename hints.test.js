@@ -123,3 +123,10 @@ test('逐一组合整组和散牌，对照所有合法的不拆组出法',()=>{
     }
   }
 })
+test('跟单先用最小散牌，保留对子和理好的同点组合',()=>{
+  assert.deepEqual(choices([], [4,17,7],top([3]))[0].ids,[7])
+  assert.deepEqual(choices([], [2,15,53],top([1]))[0].ids,[53])
+  assert.deepEqual(choices([[4,17,30,43]],[58,53],top([3]))[0].ids,[58])
+  assert.deepEqual(choices([[4,17]],[30,9,7,8],top([3])).map(m=>m.ids),[[30],[7],[8],[9]])
+  assert.deepEqual(choices([[4,17]],[1,2],top([3]))[0].ids,[4])
+})

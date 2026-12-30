@@ -289,7 +289,7 @@ function hints(hand,level,top,layout){
   if(!groups?.length)return preferNatural(C.hints(hand,level,top),hand,level,[])
   const grouped=new Set(groups.flat())
   const loose=hand.filter(id=>!grouped.has(id))
-  const intact=C.hints(hand,level,top,intactCandidates(groups,loose,level,top))
+  const intact=C.hints(hand,level,top,intactCandidates(groups,loose,level,top),loose)
   if(intact.length){
     function tier(m){
       if(m.ids.length===hand.length)return 0

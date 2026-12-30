@@ -32,7 +32,9 @@ test('所有座位重连后可见同一局完整出牌与过牌，未出牌、�
   const before=R.view(r,'me')
   assert.throws(()=>R.move(r,[],Date.now()),/首出/)
   while(!r.game.done){
-    const seat=r.game.turn,ids=R.bot(r.game)
+    // Force a long record independently of the current bot's winning strategy.
+    const seat=r.game.turn
+    const ids=r.game.step<108?(r.game.top?[]:r.game.hands[seat].slice(-1)):R.bot(r.game)
     R.move(r,ids,Date.now())
     expected.unshift({seat,ids:ids.slice(),kind:ids.length?r.game.top.kind:'过'})
     assert.equal(r.game.step,expected.length)
