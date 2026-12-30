@@ -6,7 +6,7 @@ const {WebSocketServer}=require('./vendor/ws')
 const R=require('./room')
 const rng=()=>crypto.randomInt(0x100000000)/0x100000000
 const load=f=>fs.readFileSync(path.join(__dirname,f))
-const scripts=['cards','score','bot','game','tribute','room','arrange','deck','paint','controller','wire']
+const scripts=['cards','score','team','bot','game','tribute','room','arrange','deck','paint','controller','wire']
 function bundle(voiceEnabled=false){
   const modules=voiceEnabled?[...scripts,'voice']:scripts
   return "const voiceEnabled="+voiceEnabled+";const factories={},loaded={};function require(id){if(!loaded[id]){const m={};factories[id](m,require);loaded[id]=m.exports}return loaded[id]}\n"+

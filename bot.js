@@ -1,5 +1,5 @@
 // A player sees their own cards, seat counts and public actions only.
-const C=require('./cards')
+const C=require('./cards'),Team=require('./team')
 const RUNS=new Set(['钢板','三连对','顺子','同花顺'])
 const rank=C.value
 function count(cards){
@@ -104,7 +104,6 @@ function table(v){
   const danger=Math.min(...foes.map(s=>counts[s]))
   const target=top && enemy(top.seat)
   const nextEnemy=enemy(next)
-  const feed=order.find(i=>!enemy(i) && counts[i]<=2)
   const unseen=Array.from({length:15},(_,r)=>(r<13?12:3)-(v.played?.[r]||0))
   for(const c of hand)unseen[rank(c)]--
   let highest=-1
@@ -117,7 +116,7 @@ function table(v){
     if(unseen[r]>0 && unseen[r]+extra>=2)pair=Math.max(pair,C.power(r,level))
   }
   const urgent=target && (counts[top.seat] ? counts[top.seat]<=2 : danger<=3)
-  return {danger,highest,pair,next,nextEnemy,feed,urgent,
+  return {order,danger,highest,pair,next,nextEnemy,urgent,
     block:nextEnemy && counts[next]<=2}
 }
 function tactic(m,v,t,last){
@@ -127,9 +126,6 @@ function tactic(m,v,t,last){
   if(m.bomb)cost+=11+Math.min(m.bomb,10)*1.5
   if(!top){
     cost-=Math.min(k,6)*1.35
-    if(t.feed!==undefined && counts[t.feed]===k && m.high<=10 && !m.bomb){
-      cost-=(t.feed===t.next?26:10)-m.high*.55
-    }
     if(k===1 && t.danger===1 && !firm)cost+=24-m.high
     if(k===2 && t.danger===2 && !firm)cost+=16-m.high*.6
   }
@@ -137,6 +133,8 @@ function tactic(m,v,t,last){
     cost+=k===1?(16-m.high)*4:(16-m.high)*1.5
   }
   if(t.urgent && !m.bomb)cost-=m.high*.35
+  // Avoid giving a close opponent an uncontested lead after a partner passes.
+  if(top && !m.bomb && !last && counts[top.seat]<=5 && counts[top.seat]>0)cost-=m.high*.5
   if(last){
     // Take control first, then shed the entire remaining group.
     cost-=16
@@ -164,17 +162,16 @@ function choose(v){
   const {hand,level:l,top,counts}=v
   const finish=C.identify(hand,l,top)
   if(finish)return finish.ids
-  // A direct finish is the only reason to cover our own team. In particular
-  // don't reset the pass sequence when a partner has just gone out.
-  if(top && top.seat%2===v.turn%2)return []
+  // Prefer a partner's lead; allow a safe two-play handoff on a low offer.
+  if(top && top.seat%2===v.turn%2)return Team.receive(v)||[]
   const t=table(v)
   if(top && t.danger===Infinity)return []
-  // Give a teammate with a possible final single or pair the first chance to win.
-  if(top && !t.nextEnemy && !top.bomb && counts[t.next]===top.ids.length &&
-    counts[t.next]<=2 && top.high<10 && !t.urgent)return []
+  const team=Team.context(v,t)
+  if(Team.yieldToPartner(v,t,team))return []
   const base=prepare(hand,l)
   const choices=options(base,l,top)
   if(!choices.length)return []
+  const plans=Team.rescue(v,team,base)
   const safeNatural=choices.some(m=>!m.uses && !m.bomb && damage(m,base,l)<15)
   const remaining=planner(base.cards,l)
   const hold=remaining([])
@@ -191,11 +188,12 @@ function choose(v){
           n.ids.every(c=>m.ids.includes(c))))continue
     }
     const broken=damage(m,base,l)
-    const cost=remaining(m.ids)+broken+tactic(m,v,t,last)
+    const support=Team.support(v,t,team,m,broken,plans)*(last ? .25 : 1)
+    const cost=remaining(m.ids)+broken+tactic(m,v,t,last)+support
     if(top && !last && !t.urgent){
-      if(m.bomb && !chain && hand.length>8 && t.danger>3 && counts[top.seat]>4)continue
+      if(m.bomb && support>=0 && !chain && hand.length>12 && t.danger>4 && counts[top.seat]>5)continue
       if(broken>=15 && !t.block && t.danger>2)continue
-      if(!chain && cost>hold+6 && !t.block && t.danger>3)continue
+      if(!chain && cost>hold+6 && !t.block && t.danger>4 && counts[top.seat]>5)continue
     }
     if(cost<lowest){lowest=cost;best=m}
   }
