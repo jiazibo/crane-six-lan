@@ -54,7 +54,7 @@ test('6 个视角各自的 6 个动画起点，落点在牌桌正中，过牌保
     const pos=[],labels=[]
     const ctx=new Proxy({translate:(...args)=>pos.push(args),fillText:s=>labels.push(s),createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]||(()=>{})})
     paint(ui,ctx,645)
-    assert.deepEqual(pos.pop(),[[195,506],[41,130],[116,94],[195,94],[274,94],[349,130]][d])
+    assert.deepEqual(pos.pop(),[[195,506],[349,130],[274,94],[195,94],[116,94],[41,130]][d])
     ui.motion.progress=1
     paint(ui,ctx,645)
     assert.deepEqual(pos.pop(),[195,250.5])
@@ -172,6 +172,65 @@ test('六个视角横竖屏固定标出两个队友和三个对手，计时、�
       for(const e of labels){
         assert(e.x>=14 && e.x<=w-14 && e.y>40)
         assert(!entries.some(q=>q.s==='4 秒' && Math.abs(e.y-q.y)<15 && Math.abs(e.x-q.x)<32))
+      }
+    }
+  }
+})
+
+function tableLabels(ui,w,h){
+  const labels=[]
+  const ctx=new Proxy({fillText:(s,x,y)=>labels.push({s,x,y}),createLinearGradient:()=>({addColorStop(){}})},
+    {get:(o,k)=>o[k]||(()=>{})})
+  paint(ui,ctx,h,null,w)
+  return labels
+}
+test('六个座位横竖屏从本人起向右逆时针轮转，五家过牌后回到本人',()=>{
+  for(const [w,h] of [[390,645],[708,382],[1060,382]])for(let me=0;me<6;me++){
+    const r=full()
+    r.game.turn=me
+    const names=['甲','乙','丙','丁','戊','己']
+    for(let step=0;step<6;step++){
+      const seat=(me+step)%6
+      assert.equal(r.game.turn,seat)
+      const v=R.view(r,r.users[me],100)
+      v.names=names
+      const labels=tableLabels({v,mode:'cloud',chosen:[],seconds:120},w,h)
+      const clock=labels.find(t=>t.s==='120 秒')
+      assert(clock)
+      if(step>0){
+        const name=labels.find(t=>t.s===(w===390?names[seat]:(seat+1)+'号 '+names[seat]))
+        const center=w===390?name.x:name.x+20
+        const expected=w===390?[0,349,274,195,116,41]:[0,w-86,w*.768,w/2,w*.232,86]
+        assert(Math.abs(center-expected[step])<0.01)
+        assert(Math.abs(clock.x-center-(w===390?0:40))<0.01)
+      }
+      R.move(r,step?[]:[r.game.hands[seat][0]],100)
+    }
+    assert.equal(r.game.turn,me)
+    assert.equal(r.game.top,null)
+  }
+})
+test('余牌仅 1 至 10 张显示，超过 10 张隐藏，出完报排名，单机和好友房一致',()=>{
+  for(const [w,h] of [[390,645],[708,382],[1060,382]])for(const mode of ['cloud','local']){
+    const r=full()
+    const v=R.view(r,'me',100)
+    v.seated=[true,false,true,false,true,false]
+    const hand=v.game.hand
+    for(const n of [27,11,10,9,1,0]){
+      v.game.hand=hand.slice(0,n)
+      v.game.counts=[n,11,10,1,0,27]
+      v.game.finish=n?[4]:[4,0]
+      for(const arranged of [false,true]){
+        const ui={v,mode,chosen:[],seconds:60}
+        if(arranged)ui.layout={order:v.game.hand,groups:[]}
+        const labels=tableLabels(ui,w,h).map(t=>t.s)
+        const counts=labels.filter(s=>/^\d+\s*张$/.test(s)).map(s=>parseInt(s))
+        assert.deepEqual(counts.sort((a,b)=>a-b),[1,10])
+        assert(labels.includes('头游'))
+        const mine=labels.find(s=>/^(我 · )?青队( · \d+\s*张)?$/.test(s))
+        assert(mine)
+        assert.equal(mine.match(/(\d+)\s*张/)?.[1],n>0 && n<=10?String(n):undefined)
+        assert(!labels.some(s=>/(11|27)\s*张/.test(s)))
       }
     }
   }

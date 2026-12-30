@@ -321,10 +321,17 @@ function paint(ui,ctx,H,image,W=390) {
       g.last[me]==='过'?'我已过牌':'等待出牌'
     text(status,x,y,12,cream,600)
   }
+  function remaining(n){
+    return n>0 && n<=10 ? n+(wide?'张':' 张') : ''
+  }
+  function myTeam(){
+    const count=remaining(g.hand.length)
+    return teams[me%2]+(count?' · '+count:'')
+  }
   function tableSeat(i,x,y){
     const role=side(i),active=g.turn===i,owner=g.top && g.top.seat===i
     const fin=g.finish.indexOf(i),a=ui.motion && ui.motion.seat===i?ui.motion:null
-    const count=fin>=0?places[fin]:g.counts[i]+(wide?'张':' 张')
+    const count=fin>=0?places[fin]:remaining(g.counts[i])
     const passed=(a && a.pass) || g.last[i]==='过'
     const border=speaking(i)?'#59ffc3':active?gold:owner?role.edge:role.edge+'66'
     const bw=wide?142:66,bh=wide?46:66,top=y-(wide?23:27)
@@ -337,17 +344,19 @@ function paint(ui,ctx,H,image,W=390) {
     rect(x-bw/2,top,bw,bh,11,role.body,border,speaking(i)?3:active||owner?2:1)
     if(wide){
       sideBadge(role,x-47,y,40,40,true)
-      text(playerName(i),x-20,y-9,13,cream,700,'left')
-      if(!v.seated[i])text('电脑',x+63,y-9,11,muted,550,'right')
-      text(count,x-20,y+11,13,active?gold:cream,650,'left')
+      const titleY=count || active || owner || passed ? y-9 : y
+      text(playerName(i),x-20,titleY,13,cream,700,'left')
+      if(!v.seated[i])text('电脑',x+63,titleY,11,muted,550,'right')
+      if(count)text(count,x-20,y+11,13,active?gold:cream,650,'left')
       if(active)clockBadge(x+40,y+10,49,19)
       else if(owner || passed)text(owner?'已出牌':'过牌',x+62,y+11,12,owner?role.edge:muted,600,'right')
     }else{
       sideBadge(role,x,y-26,62,21)
-      text(name(i),x,y-5,13,cream,700)
-      text((i+1)+'号',v.seated[i]?x:x-13,y+11,11,muted,550)
-      if(!v.seated[i])text('电脑',x+11,y+11,11,muted,550)
-      text(count,x,y+28,14,active?gold:cream,700)
+      const offset=count?0:8
+      text(name(i),x,y-5+offset,13,cream,700)
+      text((i+1)+'号',v.seated[i]?x:x-13,y+11+offset,11,muted,550)
+      if(!v.seated[i])text('电脑',x+11,y+11+offset,11,muted,550)
+      if(count)text(count,x,y+28,14,active?gold:cream,700)
       if(active)clockBadge(x,y+52,54,21)
       else if(owner || passed)text(owner?'已出牌':'过牌',x,y+51,12,owner?role.edge:muted,650)
     }
@@ -365,7 +374,7 @@ function paint(ui,ctx,H,image,W=390) {
   }
   function wideActions(mine,pending,online){
     const y=H-156,h=37
-    text(teams[me%2]+' · '+g.hand.length+' 张',57,y+10,13,tones[me%2],650)
+    text(myTeam(),57,y+10,13,tones[me%2],650)
     myStatus(57,y+29)
     if(ui.editing){
       const grouped=ui.layout.groups.some(ids=>ids.some(id=>ui.chosen.includes(id)))
@@ -394,7 +403,8 @@ function paint(ui,ctx,H,image,W=390) {
     else if(!online)link(ui.speed?'恢复常速':'加快节奏',W-81,y+19,'speed',muted,110)
   }
   function position(i){
-    const d=(i-me+6)%6
+    // Coordinates run clockwise from the bottom. Increasing seats play to the right.
+    const d=(me-i+6)%6
     if(wide){
       const x=[mid,86,W*.232,mid,W*.768,W-86][d]
       const y=d===0?H-52:d===3?68:d===2||d===4?80:138+(H-382)*.55
@@ -480,7 +490,7 @@ function paint(ui,ctx,H,image,W=390) {
     }
     const canArrange=ui.layout && !ui.fast && g.hand.length>1
     if(canArrange) {
-      text(teams[me%2]+' · '+g.hand.length+' 张',64,base-47,13,tones[me%2],650)
+      text(myTeam(),64,base-47,13,tones[me%2],650)
       myStatus(64,base-29)
       if(ui.editing) {
         text(ui.drop?'松手移到金线处':ui.chosen.length?'已选 '+ui.chosen.length+' 张 · 可拖动':'点选成组，拖动换位',205,base-39,14,cream,550)
@@ -491,7 +501,7 @@ function paint(ui,ctx,H,image,W=390) {
         link('托管',348,base-39,'auto',muted,62)
       }
     }else{
-      text('我 · '+teams[me%2]+'  '+g.hand.length+' 张',21,base-36,14,tones[me%2],650,'left')
+      text('我 · '+myTeam(),21,base-36,14,tones[me%2],650,'left')
       myStatus(201,base-36)
       link(ui.fast?'取消托管':'托管',339,base-36,'auto',ui.fast?gold:muted,75)
     }
