@@ -19,7 +19,7 @@ const jade={start:'#4de2bb',end:'#b3ffe1',edge:'#55efc5',ink:'#003932',pill:'#00
 const places=['头游','二游','三游','四游','五游','末游']
 function turnPrompt(ui){
   const v=ui.v,g=v?.game
-  if(!g || v.spectator || v.state!=='playing' || g.done || ui.dealing || ui.disconnected || ui.fast || g.turn!==v.me)return ''
+  if(!g || ui.preview || v.spectator || v.state!=='playing' || g.done || ui.dealing || ui.disconnected || ui.fast || g.turn!==v.me)return ''
   if(T.pending(g))return g.tribute.phase==='choose'?'轮到你选贡':'轮到你还贡'
   return '轮到你出牌'
 }
@@ -100,7 +100,8 @@ function paint(ui,ctx,H,image,W=390) {
     text(label,x,y,14,color,550);hit(x-width/2,y-18,width,36,act)
   }
   const card=require('./deck')(ctx,rect,text,ui.court)
-  const v=ui.v,g=v&&v.game,me=v?v.me:0
+  const v=ui.v,preview=ui.preview,me=v?v.me:0
+  const g=preview && ui.panel!=='log'?preview.game:v?.game
   const prompt=turnPrompt(ui)
   const chat=!!ui.talking && ui.mode==='cloud' && !v?.spectator
   const viewers=ui.watchers?' · 观战 '+ui.watchers:''
@@ -296,7 +297,7 @@ function paint(ui,ctx,H,image,W=390) {
     else text('等待房主开局',195,H-70,18,gold)
   }
   function hand(own,base,level,readonly=false) {
-    const groups=ui.layout?ui.layout.groups:[]
+    const groups=(preview?preview.layout:ui.layout)?.groups||[]
     const palette=['#145f56','#984335','#38567e','#644572','#78541f','#1c556e']
     const width=56
     const index=own.map(id=>groups.findIndex(ids=>ids.includes(id)))
@@ -322,7 +323,7 @@ function paint(ui,ctx,H,image,W=390) {
       const strips=[]
       row.forEach((c,j)=>{
         x+=gaps[j]
-        const selected=ui.chosen.includes(c),b=y-(selected?13:0)
+        const selected=(!preview || preview.tribute) && ui.chosen.includes(c),b=y-(selected?13:0)
         const visible=j===row.length-1?width:Math.min(width,gap)
         card(c,x,b,width,84,selected,level,false,visible,keys[j]>=0)
         if(!readonly){
@@ -345,7 +346,7 @@ function paint(ui,ctx,H,image,W=390) {
           rect(s.x+1,s.y-8,s.w-2,14,5,color,'#fff4d9',.8)
           text(label,s.x+s.w/2,s.y-1,size,'#fffdf1',700)
         }else rect(s.x+1,s.y-3,s.w-2,7,3,color,'#fff4d9',.7)
-        hit(s.x,s.y-10,s.w,17,'pickGroup',s.k)
+        if(!readonly)hit(s.x,s.y-10,s.w,17,'pickGroup',s.k)
       }
     })
     if(ui.drop){
@@ -442,9 +443,20 @@ function paint(ui,ctx,H,image,W=390) {
     }
     ctx.restore()
   }
+  const hasDelay=ui.mode==='cloud' && (ui.disconnected || Number.isFinite(ui.latency))
+  function latency(x,y){
+    if(!hasDelay)return
+    const ms=ui.latency,offline=ui.disconnected
+    const dot=offline?'#a8adb3':ms<200?'#49e9a1':ms<=500?'#ffca4c':'#ff644d'
+    const label=offline?'重连中':ms>9999?'9999+ ms':ms+' ms'
+    rect(x-36,y-9,72,18,9,skin.surface,skin.trim+'90')
+    rect(x-30,y-3.5,7,7,3.5,dot,'#293c46',.7)
+    text(label,x+5,y+.5,11,cream,650)
+  }
   function signal(i,x,y){
     if(ui.mode!=='cloud' || !v.seated[i])return
-    const n=i===me && ui.disconnected?0:ui.signals?.[i]
+    let n=ui.signals?.[i]
+    if(i===me && hasDelay)n=ui.disconnected?0:ui.latency<200?1:ui.latency<=500?2:3
     if(n==null)return
     const colors=['#9da7ac','#49e9a1','#ffca4c','#ff644d','#99a4aa']
     rect(x-5,y-5,10,10,5,colors[n],'#05221d',1.5)
@@ -577,7 +589,9 @@ function paint(ui,ctx,H,image,W=390) {
   function wideBoard(online){
     const bottom=H-163
     link('退出',39,19,'exitMenu',cream,68)
-    text((online?'房 '+v.code:'单机练习')+' · 第'+v.round+'局'+viewers,74,19,viewers?12:14,cream,600,'left')
+    const stacked=chat && hasDelay
+    text((online?'房 '+v.code:'单机练习')+' · 第'+v.round+'局'+viewers,74,stacked?10:19,viewers?12:14,cream,600,'left')
+    if(hasDelay)latency(stacked?112:W-172,stacked?28:19)
     text('青队 '+C.faces[v.levels[0]],mid-87,19,14,tones[0],650)
     text('打 '+C.faces[g.level]+' · ♥'+C.faces[g.level]+' 配',mid,19,14,gold,650)
     text('朱队 '+C.faces[v.levels[1]],mid+87,19,14,tones[1],650)
@@ -758,12 +772,13 @@ function paint(ui,ctx,H,image,W=390) {
   function table() {
     const online=ui.mode==='cloud'
     const base=wide?H-92:H-183,center=wide?(H-85)/2:(174+base-147)/2
-    const mine=g.turn===me
+    const mine=g.turn===me && !preview
     if(wide)wideBoard(online)
     else{
       link('退出',chat?30:39,25,'exitMenu',cream,chat?56:67)
-      if(chat)text(v.code+' · 第'+v.round+'局',220,25,13,cream,650)
-      else text((online?'房 '+v.code:'单机练习')+' · 第'+v.round+'局'+viewers,182,25,viewers?13:15,cream,650)
+      if(chat)text(v.code+' · 第'+v.round+'局',220,hasDelay?13:25,13,cream,650)
+      else text((online?'房 '+v.code:'单机练习')+' · 第'+v.round+'局'+viewers,182,hasDelay?13:25,viewers?13:15,cream,650)
+      if(hasDelay)latency(chat?220:182,34)
       link('牌谱',308,25,'log',gold,48);link('规则',359,25,'rules',gold,48)
       rect(12,48,366,base-106,24,skin.felt+'e6',skin.trim)
       rect(17,53,356,base-116,20,null,skin.trim+'68')
@@ -791,13 +806,23 @@ function paint(ui,ctx,H,image,W=390) {
         if(mine && selectable)hit(x,y,w,53,'offer',a.card)
       })
     } else if(g.top) {
-      playedCards(center)
+      if(!preview)playedCards(center)
     } else {
       const last=g.step && g.history.find(m=>m.ids.length)
       text(t && !g.step ? (t.phase==='immune'?'三大王抗贡 · 头游先出':'还贡完成 · 大贡先出'):last?side(last.seat).label+'  '+name(last.seat)+' · 无人压牌':'◆',mid,center-30,15,gold)
       text(mine?'你先出牌':name(g.turn)+' 先出牌',mid,center+3,22,cream,700,'center',true)
     }
     if(g.done){ui.hits=[];return}
+    if(preview){
+      // Only projected cards are read-only. The real selection survives a rejection.
+      const y=wide?H-137:base-37
+      hand(preview.layout?.order||g.hand,base,g.level,true)
+      if(!pending && g.top)playedCards(center)
+      const status=preview.checking || ui.disconnected?'核对中':'确认中'
+      rect(mid-100,y-16,200,32,16,skin.button,skin.trim)
+      text(preview.label+'  ·  '+status,mid,y,16,'#ffffff',700)
+      return
+    }
     if(g.partner)return partnerHand(base)
     if(prompt)turnBanner()
     signal(me,wide?9:14,wide?H-137:base-38)

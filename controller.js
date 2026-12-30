@@ -39,7 +39,7 @@ const scoring=[
 ]
 function create(platform) {
   const u={theme:Themes.get(platform.read('theme')).id,rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
-    starting:false,beforeArrange:null,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
+    preview:null,latency:null,starting:false,beforeArrange:null,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
   let screen,appearance,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
   let requestId=0,failures=0,recovering=false,unconfirmed=null
   let busyAction='',waitingStart=null,waitingExit=null
@@ -83,20 +83,53 @@ function create(platform) {
     else if(moving)clockTimer=setTimeout(refresh,u.dealing?Math.min(32,extra):32)
     else if(left && u.v.state==='playing')clockTimer=setTimeout(refresh,(left-1)%1000+1)
   }
-  function present(v,old){
+  // Temporary visual state only. Never change the snapshot, stored layout,
+  // history, turn or deadline until the server has ruled on this operation.
+  function previewMove(request,move){
+    const {game:g,me}=u.v,ids=request.ids
+    const tribute=T.pending(g),pass=!ids.length
+    const hand=move?g.hand.filter(id=>!ids.includes(id)):g.hand
+    const layout=move && u.layout?A.reconcile(u.layout,hand,g.level):u.layout
+    const label=tribute?(g.tribute.phase==='choose'?'选贡':'还贡'):pass?'已过牌':'出牌 '+ids.length+' 张'
+    endGesture()
+    u.notice=''
+    u.preview={op:request.op,ids,label,layout,tribute,
+      game:move?{...g,hand,top:{...move,seat:me},last:Array(6).fill('')}:g}
+    u.motion=!tribute && !pass && !platform.reducedMotion?.()
+      ?{seat:me,pass:false,start:Date.now(),duration:250,progress:0}:null
+    stopDrawing();refresh()
+  }
+  function rejectPreview(op){
+    if(!u.preview || u.preview.op!==op)return
+    u.preview=null;u.motion=null
+    stopDrawing();refresh()
+  }
+  function present(v,old,settled){
     stopDrawing()
     const now=Date.now()
     const sameRound=old && old.code===v.code && old.round===v.round && old.me===v.me && old.dealId===v.dealId
     const same=sameRound && old.rev===v.rev
     const end=now+(v.remaining||0)
     deadline=same?Math.min(deadline,end):end
+    const seen=u.preview
+    if(seen && (!same || seen.op===settled)){
+      u.preview=null
+      if(same)u.motion=null
+    }
     if(!same){
+      const animation=u.motion
       u.motion=null
       if(!v.spectator && visible && u.panel!=='log' && sameRound && old.state==='playing' && v.game && v.game.step===old.game.step+1){
         const move=v.game.history[0]
-        const quick=u.mode==='local' && (u.speed || u.fast)
-        const duration=quick?(u.speed?105:210):v.state==='finished'?900:560
-        u.motion={seat:move.seat,pass:!move.ids.length,start:now,duration,progress:0}
+        const matches=seen && !seen.tribute && move.seat===v.me &&
+          seen.ids.length===move.ids.length && move.ids.every(id=>seen.ids.includes(id))
+        // Continue a fast acknowledgement mid-flight without replaying a slow one.
+        if(matches)u.motion=animation
+        else if(!platform.reducedMotion?.()){
+          const quick=u.mode==='local' && (u.speed || u.fast)
+          const duration=quick?(u.speed?105:210):250
+          u.motion={seat:move.seat,pass:!move.ids.length,start:now,duration,progress:0}
+        }
       }
     }
     refresh()
@@ -205,7 +238,7 @@ function create(platform) {
     if(!visible || !u.v) return
     timer=setTimeout(tick,ms)
   }
-  function accept(v) {
+  function accept(v,settled) {
     const old=u.v
     if(v.left)return leaveHome(v)
     const ended=old && old.state==='playing' && v.state==='waiting'
@@ -216,7 +249,8 @@ function create(platform) {
     }
     if(!old || old.rev!==v.rev) {
       if(!old || old.round!==v.round || v.state!=='playing' || !old.game ||
-        T.pending(old.game) || T.pending(v.game) || old.game.turn===old.me) clear()
+        old.dealId!==v.dealId || T.pending(old.game) || T.pending(v.game) ||
+        (old.game.turn===old.me && (old.game.step!==v.game.step || v.game.turn!==v.me))) clear()
       const reading=u.panel==='log' && old && old.code===v.code && old.round===v.round &&
         old.game && v.game && v.game.step>=old.game.step && !(old.state==='finished' && v.state==='playing')
       // Follow live play at the top. Otherwise keep the same hand in view.
@@ -231,7 +265,7 @@ function create(platform) {
     }
     updateLayout(v,old)
     u.v=v;u.disconnected=false
-    present(v,old)
+    present(v,old,settled)
     if(ended && !v.spectator){
       platform.save('arrange_cloud',null)
       toast('本局已结束，不计分，可重新开局')
@@ -240,7 +274,7 @@ function create(platform) {
       failures=0;recovering=false
       // The server pushes every change. Poll only as a fallback or for autoplay.
       u.disconnected=false
-      schedule(v.state==='playing' && u.fast && v.game.turn===v.me?950:3000)
+      schedule(unconfirmed && !remoteBusy?150:v.state==='playing' && u.fast && v.game.turn===v.me?950:3000)
     }
     else if(v.state==='playing'){
       const timed=v.game.turn===v.me && !u.fast
@@ -267,7 +301,7 @@ function create(platform) {
     localUpdate()
   }
   function home(){
-    u.watchers=0;u.signals=null;u.disconnected=false;unconfirmed=null;recovering=false;failures=0
+    u.preview=null;u.latency=null;u.watchers=0;u.signals=null;u.disconnected=false;unconfirmed=null;recovering=false;failures=0
     stopDrawing();u.motion=null;u.dealing=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
     u.editing=false;u.undo=[];u.layout=null;u.beforeArrange=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice=''
@@ -325,7 +359,7 @@ function create(platform) {
     else if(checking)toast(result==='applied'?'上次出牌已生效':'已同步，请核对牌谱')
     else if(u.notice==='正在确认出牌结果'){u.notice='';render()}
   }
-  async function cloud(action,extra={}) {
+  async function cloud(action,extra={},manual=null) {
     // Supersede a read, never a changing command. The wire decoder still sees
     // every frame in order, but a late read cannot release a newer write's lock.
     if(action==='play' && unconfirmed)return toast('正在确认出牌结果')
@@ -344,18 +378,18 @@ function create(platform) {
       rememberMove(request.code,request.op)
     }else if(unconfirmed && (action==='sync'||action==='join'))request.check=unconfirmed
     try {
-      const res=await platform.call(request)
+      const response=platform.call(request)
+      if(manual)previewMove(request,manual.move)
+      const res=await response
       if(start!==epoch || id!==requestId)return
-      if(res.error){
-        if(request.op)rememberMove(request.code,null)
-        throw Error(res.error)
-      }
+      if(Number.isFinite(res.latency))u.latency=res.latency
+      if(res.error)throw Error(res.error)
       if(res.room.left)return leaveHome(res.room)
       if(action==='create')unconfirmed=null
       if(action==='join'||action==='create')platform.save('pausedRoom','')
       u.mode='cloud';u.code=res.room.code
       if(!res.room.spectator)platform.save('code',u.code)
-      if(!u.v || res.room.code!==u.v.code || res.room.rev>=u.v.rev)accept(res.room)
+      if(!u.v || res.room.code!==u.v.code || res.room.rev>=u.v.rev)accept(res.room,request.op||request.check)
       if(res.resumed)toast('已回到牌桌，断线托管已结束')
       confirmMove(request.code,request.op||request.check,res,!!request.check)
     } catch(e) {
@@ -364,7 +398,12 @@ function create(platform) {
       if(action!=='watch' && /房间已失效|找不到这个房间|未入座/.test(msg) && (!extra.code || u.code===extra.code)) {
         leaveHome({code:u.code,closed:/房间已失效|找不到这个房间/.test(msg)})
       }
-      if(request.op && !e.transient)rememberMove(request.code,null)
+      if(request.op && !e.transient){
+        rememberMove(request.code,null)
+        rejectPreview(request.op)
+      }else if(request.op && u.preview?.op===request.op){
+        u.preview.checking=true;render()
+      }
       if(!u.v || !e.transient || !['sync','play'].includes(action))
         toast(msg.length>23?'连接失败，请检查网络或重新打开邀请链接':msg)
       if(u.v){
@@ -412,9 +451,14 @@ function create(platform) {
   }
   function submit(ids) {
     if(u.mode==='cloud') {
-      const g=u.v.game
-      if(ids.length && !T.pending(g) && !C.identify(ids,g.level,g.top)) return toast('牌型不符或没有压过上家')
-      return cloud('play',{ids})
+      const {game:g,me,state}=u.v
+      if(state!=='playing' || g.turn!==me || u.preview)return
+      const tribute=T.pending(g)
+      if(!ids.length && !tribute && !g.top)return toast('首出不能过牌')
+      const move=!tribute && ids.length?C.identify(ids,g.level,g.top):null
+      if(ids.length && !tribute && (!move || !ids.every(id=>g.hand.includes(id))))
+        return toast('牌型不符或没有压过上家')
+      return cloud('play',{ids},{move})
     }
     try {
       if(u.saved.game.turn!==0) throw Error('还没轮到你')
@@ -440,6 +484,7 @@ function create(platform) {
   }
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
+    if(u.preview && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage','themes','chooseTheme'].includes(act))return
     if(u.panel==='themes'){
       if(act==='chooseTheme'){
         if(!Themes.all.some(t=>t.id===arg))return
@@ -504,7 +549,7 @@ function create(platform) {
         if(u.mode==='cloud') return cloud('next')
         R.begin(u.saved,Date.now(),Math.random,R.DEAL_MS);localUpdate();return
       case 'pass':return submit([])
-      case 'play':return submit(u.chosen.slice())
+      case 'play':if(u.chosen.length)return submit(u.chosen.slice());return
       case 'offer':u.chosen=[arg];break
       case 'hint':hint(g);break
       case 'clear':clear();break
@@ -548,7 +593,7 @@ function create(platform) {
   }
   function down(x,y) {
     const a=at(x,y)
-    if(!a)return
+    if(!a || (u.preview && a.act==='card'))return
     if(a.act==='logList'){gesture={log:true,y};return}
     if(a.act!=='card')return action(a.act,a.arg)
     const t=gesture={start:a.arg,prev:u.chosen.slice(),remove:u.chosen.includes(a.arg),x,y,editing:u.editing}
@@ -622,13 +667,21 @@ function create(platform) {
       pausedAt=Date.now();visible=false;up(true);clearTimeout(timer);stopDrawing();u.motion=null
     },
     notify:toast,
+    checking(){
+      if(u.preview){u.preview.checking=true;render()}
+      else if(unconfirmed)toast('正在确认出牌结果')
+    },
+    latency(ms){
+      if(u.mode!=='cloud' || !Number.isFinite(ms))return
+      u.latency=ms;render()
+    },
     signal(code,levels,watchers=0){
       if(u.mode!=='cloud' || code!==u.code || !Array.isArray(levels) || levels.length!==6)return
       u.signals=levels;u.watchers=watchers;render()
     },
     disconnected(){
       if(u.mode!=='cloud' || !u.v)return
-      u.disconnected=true;recovering=true
+      u.disconnected=true;u.latency=null;recovering=true
       updatePrompt(Date.now());render()
       if(!remoteBusy)schedule(180)
     },

@@ -33,6 +33,7 @@ function wake(){
     s.probe=setTimeout(()=>{
       if(s===socket){release(s);s.close(4003)}
     },1800)
+    s.probeAt=Date.now()
     try{s.send(JSON.stringify({action:'probe'}))}catch{release(s);s.close()}
   }
   game.reconnect()
@@ -85,13 +86,22 @@ function connect(){
         data=JSON.parse(e.data)
         if(data.room)data.room=unpack(data.room)
       }catch{fail();s.close(4002);return}
-      if(data.event==='alive'){clearTimeout(s.probe);return}
+      if(data.event==='alive'){
+        clearTimeout(s.probe)
+        if(s.probeAt!=null){
+          s.sampleAt=Date.now()
+          game.latency(Math.max(0,s.sampleAt-s.probeAt));s.probeAt=null
+        }
+        return
+      }
       if(data.event==='signal'){game.signal(data.code,data.levels,data.watchers);return}
       clearTimeout(s.probe)
       s.missed=0
       const p=pending.get(data.id)
       if(p){
-        const sample=Math.max(0,Date.now()-p.sent)
+        s.sampleAt=Date.now()
+        const sample=Math.max(0,s.sampleAt-p.sent)
+        data.latency=sample
         s.rtt=s.rtt==null?sample:Math.round(.7*s.rtt+.3*sample)
       }
       if(data.room){
@@ -102,7 +112,18 @@ function connect(){
         if(room.remaining>0 && room.remaining<=room.turnMs)
           data.room={...room,remaining:Math.max(0,room.remaining-Math.min(1000,Math.round((s.rtt||0)/2)))}
       }
-      if(data.event==='update'){game.receive(data.room);return}
+      if(data.event==='update'){
+        game.receive(data.room)
+        // Frequent pushes can postpone normal sync indefinitely. Only sample
+        // an active table with stale timing, using the existing echo message.
+        const now=Date.now()
+        if(!data.room.left && !document.hidden && s.readyState===1 &&
+           now-Math.max(s.sampleAt||0,s.probeAt||0)>=8000){
+          s.probeAt=now
+          try{s.send(JSON.stringify({action:'probe'}))}catch{release(s);s.close()}
+        }
+        return
+      }
       if(p){clearTimeout(p.timer);pending.delete(data.id);p.resolve(data)}
     }
     s.onclose=fail
@@ -112,10 +133,10 @@ function connect(){
 }
 async function request(data){
   const ticket=read('ticket_'+data.code)
-  const s=await connect(),id=++serial
+  const s=socket?.readyState===1?socket:await connect(),id=++serial
   return new Promise((resolve,reject)=>{
     if(s!==socket || s.readyState!==1)return reject(networkError('连接已断开，请重试'))
-    const slow=data.action==='play'?setTimeout(()=>game.notify('正在确认出牌结果'),700):null
+    const slow=data.action==='play'?setTimeout(()=>game.checking(),700):null
     const timeout=(data.action==='sync'||data.action==='watch' && game.u.v?.spectator)?(s.missed?1100:2300):data.action==='play'?2350:6000
     const timer=setTimeout(()=>{
       clearTimeout(slow);pending.delete(id)

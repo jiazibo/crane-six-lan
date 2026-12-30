@@ -226,7 +226,17 @@ for(const mode of ['lost','ack'])test('浏览器端代码仅核对不重发，�
   const action=game.u.v.game.top?'pass':'play'
   const before=game.u.v.game.step
   const sending=game.action(action);await flush()
-  await step(2350);await sending;await step(150)
+  assert(game.u.preview)
+  assert.equal(game.u.v.game.step,before)
+  const selected=game.u.chosen.slice()
+  await step(700)
+  assert(game.u.preview?.checking)
+  await game.action(action)
+  await step(1650);await sending
+  assert(game.u.preview?.checking)
+  await step(150)
+  assert.equal(game.u.preview,null)
+  if(mode==='lost')assert.deepEqual(game.u.chosen,selected)
   const plays=ops.filter(a=>a[0]==='play')
   assert.equal(plays.length,1)
   assert.equal(ops.at(-1)[3],plays[0][2])
