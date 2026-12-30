@@ -6,20 +6,56 @@ const uid=read('id')||Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n
 save('id',uid)
 let socket,serial=0,connectPromise
 const pending=new Map()
-function offline(on){$('message').textContent='连接中断，正在重试…';$('message').hidden=!on}
+// Wait out short handovers. A fresh room snapshot, not just a socket
+// opening or a heartbeat, is what confirms recovery.
+let offlineTimer,warning=false
+function offline(on){
+  const box=$('message')
+  if(!on){
+    clearTimeout(offlineTimer);offlineTimer=null
+    if(warning && game.u.mode==='cloud')game.notify('已重新连接')
+    warning=false;box.hidden=true
+    return
+  }
+  if(offlineTimer || warning)return
+  offlineTimer=setTimeout(()=>{
+    warning=true
+    box.textContent='网络不稳定，正在恢复牌桌…'
+    if(box.style)box.style.pointerEvents='none'
+    box.hidden=false
+  },3000)
+}
+function wake(){
+  if(game.u.mode!=='cloud')return
+  const s=socket
+  if(s?.readyState===1){
+    clearTimeout(s.probe)
+    s.probe=setTimeout(()=>{
+      if(s===socket){release(s);s.close(4003)}
+    },1800)
+    try{s.send(JSON.stringify({action:'probe'}))}catch{release(s);s.close()}
+  }
+  game.reconnect()
+}
+function leaveSocket(){
+  const old=socket
+  if(old){release(old);old.close(1000)}
+  warning=false;offline(false)
+}
 function networkError(message){
   return Object.assign(Error(message),{transient:true})
 }
 function release(s){
   if(s!==socket)return
+  clearTimeout(s.probe)
   socket=null;connectPromise=null
   if(voice)voice.reset()
   for(const [id,p] of pending){
     if(p.socket!==s)continue
-    clearTimeout(p.timer);pending.delete(id)
+    clearTimeout(p.slow);clearTimeout(p.timer);pending.delete(id)
     p.reject(networkError('连接已断开，正在核对牌桌'))
   }
-  if(game.u.mode==='cloud'){offline(true);game.reconnect()}
+  if(game.u.mode==='cloud'){offline(true);game.disconnected()}
 }
 function connect(){
   if(socket?.readyState===1)return Promise.resolve(socket)
@@ -32,7 +68,7 @@ function connect(){
       release(s)
       reject(networkError('暂时无法连接，请检查网络'))
     }
-    const timeout=setTimeout(()=>{fail();s.close()},12000)
+    const timeout=setTimeout(()=>{fail();s.close()},game.u.mode==='cloud'?4500:8000)
     s.onopen=()=>{
       clearTimeout(timeout)
       if(s!==socket)return s.close()
@@ -49,9 +85,24 @@ function connect(){
         data=JSON.parse(e.data)
         if(data.room)data.room=unpack(data.room)
       }catch{fail();s.close(4002);return}
-      s.missed=0;offline(false)
-      if(data.event==='update'){game.receive(data.room);return}
+      if(data.event==='alive'){clearTimeout(s.probe);return}
+      if(data.event==='signal'){game.signal(data.code,data.levels,data.watchers);return}
+      clearTimeout(s.probe)
+      s.missed=0
       const p=pending.get(data.id)
+      if(p){
+        const sample=Math.max(0,Date.now()-p.sent)
+        s.rtt=s.rtt==null?sample:Math.round(.7*s.rtt+.3*sample)
+      }
+      if(data.room){
+        offline(false)
+        // Account for travel after the server sampled the remaining time.
+        // Do not mutate the unpacker's cached baseline or advance dealing.
+        const room=data.room
+        if(room.remaining>0 && room.remaining<=room.turnMs)
+          data.room={...room,remaining:Math.max(0,room.remaining-Math.min(1000,Math.round((s.rtt||0)/2)))}
+      }
+      if(data.event==='update'){game.receive(data.room);return}
       if(p){clearTimeout(p.timer);pending.delete(data.id);p.resolve(data)}
     }
     s.onclose=fail
@@ -59,38 +110,53 @@ function connect(){
   })
   return connectPromise
 }
-async function call(data){
+async function request(data){
   const ticket=read('ticket_'+data.code)
   const s=await connect(),id=++serial
   return new Promise((resolve,reject)=>{
     if(s!==socket || s.readyState!==1)return reject(networkError('连接已断开，请重试'))
+    const slow=data.action==='play'?setTimeout(()=>game.notify('正在确认出牌结果'),700):null
+    const timeout=(data.action==='sync'||data.action==='watch' && game.u.v?.spectator)?(s.missed?1100:2300):data.action==='play'?2350:6000
     const timer=setTimeout(()=>{
-      pending.delete(id)
+      clearTimeout(slow);pending.delete(id)
+      if(game.u.mode==='cloud')offline(true)
       reject(networkError('响应较慢，正在核对牌桌'))
       // Never replay a move after a lost reply. Only recycle a silent socket
       // after two sequential timeouts, not overlapping requests or a late reply.
       if(s!==socket || id!==serial)return
       if(++s.missed>=2){release(s);s.close(4001)}
-    },8000)
-    pending.set(id,{socket:s,resolve:result=>{
+    },timeout)
+    pending.set(id,{socket:s,sent:Date.now(),slow,resolve:result=>{
+      clearTimeout(slow)
       if(result.room?.ticket)save('ticket_'+result.room.code,result.room.ticket)
       resolve(result)
     },reject,timer})
-    try{s.send(JSON.stringify({...data,compact:1,ticket,id,uid,name:read('nickname')||''}))}
+    try{s.send(JSON.stringify({...data,net:1,compact:1,ticket,id,uid,name:read('nickname')||''}))}
     catch{release(s);s.close()}
   })
 }
+async function call(data){
+  // Only retry admission. Never replay a write after an uncertain response.
+  for(let attempt=0;;attempt++){
+    try{return await request(data)}
+    catch(e){
+      if(data.action!=='join' || !e.transient || attempt>=2)throw e
+      if(socket?.readyState===1){const old=socket;release(old);old.close(4003)}
+      game.notify('正在重新连接房间…')
+      await new Promise(resolve=>setTimeout(resolve,600*2**attempt))
+    }
+  }
+}
 function dialog(mode,code=''){
-  const invite=mode==='invite',joining=mode==='join'
-  const ticket=read('ticket_'+code)
+  const invite=mode==='invite',watching=mode==='watch',joining=mode==='join'||watching
   const share=$('shareLink')
   share.hidden=!invite;share.textContent='复制邀请链接'
   $('layer').hidden=false
-  $('title').textContent=invite?'房号 '+code:joining?'加入好友房':'创建好友房'
-  $('tip').textContent=invite?'仅分享给本桌好友，收到链接的人都能入座':joining?(ticket?'输入昵称即可入座':'首次入座请打开房主发的完整邀请链接'):'填好昵称就能开桌，建房后分享邀请链接给好友'
+  $('title').textContent=invite?'房号 '+code:watching?'观战好友房':joining?'加入好友房':'创建好友房'
+  $('tip').textContent=watching?'输入六位房号，可看六家手牌，不占座位':invite?'好友输入六位房号或扫码即可加入，请只分享给牌友':joining?'输入六位房号即可入座，昵称可留空':'知道房号即可观战六家手牌，请只分享给信任的朋友'
   $('qr').hidden=$('url').hidden=!invite
   if(invite){
-    const link=location.origin+'/?room='+code+'#invite='+ticket
+    const link=location.origin+'/?room='+code
     $('url').textContent=$('url').href=link
     $('qr').src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(qr(link))
     share.onclick=async()=>{
@@ -98,10 +164,12 @@ function dialog(mode,code=''){
       catch{share.textContent='请长按上方链接复制'}
     }
   }
+  $('nick').placeholder=joining?'昵称（选填）':'昵称（最多四个字）'
   $('nick').required=!invite&&!joining
-  $('nick').hidden=invite;$('nick').value=read('nickname')||''
+  $('nick').hidden=invite||watching;$('nick').value=read('nickname')||''
   $('code').hidden=!joining;$('code').required=joining;$('code').value=joining?code:''
-  $('ok').textContent=invite?'完成':joining?'确认入座':'创建房间'
+  if(joining && !code)$('code').focus?.()
+  $('ok').textContent=invite?'完成':watching?'进入观战':joining?'确认入座':'创建房间'
   $('cancel').hidden=invite
   return new Promise(resolve=>{
     const finish=v=>{$('layer').hidden=true;resolve(v)}
@@ -111,8 +179,8 @@ function dialog(mode,code=''){
         $('tip').textContent='请填写昵称，最多四个字'
         return
       }
-      if(voice && !invite)voice.unlock()
-      if(!invite)save('nickname',$('nick').value.trim())
+      if(voice && !invite && !watching)voice.unlock()
+      if(!invite && !watching)save('nickname',$('nick').value.trim())
       finish(joining?$('code').value:true)
     }
     $('cancel').onclick=()=>finish(null)
@@ -134,7 +202,7 @@ const voice=voiceEnabled && require('./voice').create({
   }
 })
 function drawVoice(u){
-  const show=u.v && u.mode==='cloud' && socket?.readyState===1 && !document.hidden
+  const show=u.v && !u.v.spectator && u.mode==='cloud' && socket?.readyState===1 && !document.hidden
   bar.hidden=!show || !!u.panel
   if(!show)return
   voice.bind(socket,u.v)
@@ -170,18 +238,24 @@ const game=require('./controller')({
   turnTitle:prompt=>{document.title=prompt?'【'+prompt+'】'+pageTitle:pageTitle},
   roomHome(){
     if(voice){voice.reset();$('voiceToast').hidden=true}
-    offline(false)
+    leaveSocket()
     $('layer').hidden=true
     if(typeof history!=='undefined' && location.search)history.replaceState(null,'',location.pathname)
   },
   online:true,read,save,call,confirm:s=>confirm(s),create:()=>dialog('create'),
-  ask:()=>dialog('join'),copy:c=>dialog('invite',c)
+  ask:watch=>dialog(watch?'watch':'join'),copy:c=>dialog('invite',c)
 })
 if(voice)game.u.talking=voice.talking
 startButton.onclick=()=>game.action('start').catch(()=>{
   $('message').textContent='开局失败，请刷新页面重新入座'
   $('message').hidden=false
 })
+window.addEventListener('offline',()=>{
+  const old=socket
+  if(old?.readyState===1){release(old);old.close(4004)}
+})
+window.addEventListener('online',wake)
+if(typeof navigator!=='undefined')navigator.connection?.addEventListener?.('change',wake)
 function fit(){
   const style=getComputedStyle(document.body)
   const px=k=>parseFloat(style[k])||0
@@ -243,12 +317,11 @@ if(!window.PointerEvent && canvas.addEventListener){
 }
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){if(voice)voice.reset();game.hide()}
-  else game.show()
+  else {game.show();if(game.u.mode==='cloud')wake()}
 })
-window.addEventListener('online',()=>game.reconnect())
-window.addEventListener('pageshow',e=>{if(e.persisted)game.show()})
+window.addEventListener('pageshow',e=>{
+  if(e.persisted){game.show();if(game.u.mode==='cloud')wake()}
+})
 const roomCode=new URLSearchParams(location.search).get('room')
-const inviteKey=new URLSearchParams((location.hash||'').slice(1)).get('invite')
-if(/^[1-9]\d{5}$/.test(roomCode)&&/^[a-f0-9]{36}$/.test(inviteKey))save('ticket_'+roomCode,inviteKey)
 if(/^[1-9]\d{5}$/.test(roomCode))dialog('join',roomCode).then(c=>{if(c)game.join(c)})
 else if(read('code') && read('pausedRoom')!==read('code'))game.join(read('code'))

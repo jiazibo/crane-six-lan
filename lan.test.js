@@ -91,7 +91,7 @@ test('手机网页打开扫码邀请，输入名字，5 真人加 1 电脑，点
     for(let i=1;i<=4;i++)client(h,i).call('join')
     assert(texts.includes('补 1 位电脑 · 开始对局'))
     await game.action('copy')
-    assert.equal(els.url.href,'https://localhost/?room='+h.primary+'#invite='+'a'.repeat(36))
+    assert.equal(els.url.href,'https://localhost/?room='+h.primary)
     els.form.onsubmit({preventDefault(){}})
     await game.action('start')
     await new Promise(r=>setImmediate(r))

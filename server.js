@@ -19,33 +19,52 @@ function qr(text){
   const s=q.moduleCount+8
   return '<svg xmlns="http://www.w3.org/2000/svg" width="444" height="444" viewBox="0 0 '+s+' '+s+'" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path fill="#082924" d="'+shape+'"/></svg>'
 }
-function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
+function makeHub(report=()=>{},publicMode=false,voiceEnabled=false){
   const rooms=new Map(), clients=new Set(), creations=new Map()
   const newCode=()=>String(crypto.randomInt(100000,1000000))
   let primary=newCode()
-  function view(r,id,now) {return {...R.view(r,id,now),names:r.names}}
+  function view(r,c,now){
+    const follow=c.followDeal===r.dealId?c.follow:undefined
+    const data=c.watching?R.watch(r,now):R.view(r,c.uid,now,follow)
+    return {...data,names:r.names}
+  }
   function send(c,data){
     if(c.readyState!==1)return
     if(c.pack && data.room)data={...data,room:c.pack(data.room)}
     c.send(JSON.stringify(data))
   }
+  const link=require('./table-link')(rooms,clients,send,report)
   function broadcast(r,exclude,now){
-    for(const c of clients)if(c!==exclude && c.code===r.code && r.users.includes(c.uid))
-      send(c,{event:'update',room:view(r,c.uid,now)})
+    for(const c of clients)if(c!==exclude && c.code===r.code && (c.watching || r.users.includes(c.uid)))
+      send(c,{event:'update',room:view(r,c,now)})
   }
   function handle(c,m,now=Date.now()){
     if(!m || !/^[a-f0-9]{32}$/.test(m.uid) || typeof m.uid!=='string')throw Error('请刷新页面')
     if(c.uid && c.uid!==m.uid)throw Error('请重新连接')
     c.uid=m.uid
+    if(m.action==='watch'){
+      const r=rooms.get(m.code)
+      if(!r || r.expires<now)throw Error('找不到这个房间')
+      if(r.users.includes(c.uid) || (c.code && (!c.watching || c.code!==r.code)))
+        throw Error('已入座，请返回原座位')
+      c.watching=true;c.audio=null;c.code=r.code
+      return view(r,c,now)
+    }
+    if(c.watching)throw Error('观战时无法操作牌桌')
+    if(m.action==='join' && [...clients].some(p=>p.watching && p.uid===c.uid && p.code===m.code && p.readyState===1))
+      throw Error('请先退出观战再入座')
     const name=Array.from(String(m.name||'').trim().replace(/[\s\u0000-\u001f<>]/g,'')).slice(0,4).join('')
-    if(inviteOnly && m.action!=='create'){
+    if(publicMode && m.action!=='create'){
       const existing=rooms.get(m.code)
       if(!existing)throw Error('找不到这个房间，请重新开房')
-      if(!existing.ticket||m.ticket!==existing.ticket)throw Error('请打开该房间的完整邀请链接')
+      // The room number admits guests. A successful join supplies the
+      // browser's reconnect data privately, never through the shared URL.
+      if(m.action!=='join' && (!existing.ticket || m.ticket!==existing.ticket))
+        throw Error('请重新输入六位房号入座')
     }
     if(m.action==='create'||(m.action==='join' && m.code===primary && !rooms.has(primary))){
       if(rooms.size>=64)throw Error('房间已满')
-      if(inviteOnly){
+      if(publicMode){
         if(!name)throw Error('请输入昵称')
         const recent=(creations.get(c.uid)||[]).filter(t=>now-t<60000)
         if(recent.length>=6)throw Error('开房太频繁，请稍后再试')
@@ -54,28 +73,36 @@ function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
       let code=primary
       if(m.action==='create') do{code=newCode()}while(code===primary||rooms.has(code))
       const r=R.create(c.uid,code,now)
-      if(inviteOnly)r.ticket=crypto.randomBytes(18).toString('hex')
+      if(publicMode)r.ticket=crypto.randomBytes(18).toString('hex')
       r.names=[name,'','','','','']
       rooms.set(code,r);c.audio=null;c.code=code
-      return {...view(r,c.uid,now),ticket:r.ticket}
+      return {...view(r,c,now),ticket:r.ticket}
     }
     const r=rooms.get(m.code)
     if(!r)throw Error('找不到这个房间')
     const old=r.users.indexOf(c.uid)
     let changed=false
-    if(m.action==='seat'){
+    // Restore a viewer's selection only on a new connection in this deal.
+    if(m.action==='sync' && !c.code && m.dealId===r.dealId && R.partners(r,old).includes(m.follow)){
+      c.followDeal=r.dealId;c.follow=m.follow
+    }
+    if(m.action==='follow'){
+      if(m.dealId!==r.dealId || !R.partners(r,old).includes(m.seat))throw Error('当前无法查看该座位')
+      c.followDeal=r.dealId;c.follow=m.seat
+    }else if(m.action==='seat'){
       if(old<0 || r.state!=='waiting'||!Number.isInteger(m.seat)||m.seat<0||m.seat>5||r.users[m.seat])throw Error('该座位不可选')
       r.users[old]=null;r.users[m.seat]=c.uid
       r.names[m.seat]=r.names[old];r.names[old]=''
       if(r.host===old)r.host=m.seat
       changed=true;r.rev++
     }else {
-      changed=R.dispatch(r,c.uid,m,now,rng)
+      changed=link.dispatch(r,c,m,now,()=>R.dispatch(r,c.uid,m,now,rng))
       if(m.action==='join' && old<0)r.names[r.users.indexOf(c.uid)]=name
     }
     if(c.code!==r.code)c.audio=null
     c.code=r.code
     if(m.action==='leave'||m.action==='dismiss'){
+      link.leave(r,c.uid)
       const closed=r.state==='closed'
       r.names[old]=''
       const result={code:r.code,rev:r.rev,left:true,closed}
@@ -90,13 +117,15 @@ function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
       return result
     }
     if(changed)broadcast(r,c,now)
-    return view(r,c.uid,now)
+    const result=view(r,c,now)
+    if(publicMode && m.action==='join')result.ticket=r.ticket
+    return result
   }
   // Voice is bound to the already seated socket, never to a client-supplied identity.
   // A dropped audio frame must not queue behind a slow player's card updates.
   function voiceSettings(c,m){
     const room=rooms.get(c.code)
-    if(!room || c.code!==m.code || !room.users.includes(c.uid) || room.expires<Date.now())return
+    if(c.watching || !room || c.code!==m.code || !room.users.includes(c.uid) || room.expires<Date.now())return
     c.audio={room,mic:m.mic===true,listen:m.listen===true}
   }
   function relay(c,buf){
@@ -115,16 +144,9 @@ function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
     }
   }
   function attach(c){
-    clients.add(c);c.misses=0
+    clients.add(c)
+    link.watch(c)
     c.on('error',()=>c.terminate())
-    c.on('pong',()=>{c.misses=0})
-    c.on('close',code=>{
-      clients.delete(c)
-      if(c.code && code && code!==1000 && code!==1001){
-        const reason=c.misses>=2?'心跳超时':code===4001?'连续请求超时':code===4002?'牌桌解码失败':'连接异常'
-        report('牌桌断线，'+reason+'，状态码 '+code)
-      }
-    })
     c.on('message',(raw,binary)=>{
       c.misses=0
       let m
@@ -132,10 +154,13 @@ function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
         if(binary){if(voiceEnabled)relay(c,raw);return}
         m=JSON.parse(String(raw))
         if(m?.action==='voice'){if(voiceEnabled)voiceSettings(c,m);return}
-        const room=handle(c,m)
-        if(m.compact===1 && (!c.pack || m.action==='create' || m.action==='join'))
+        if(m?.action==='probe'){send(c,{event:'alive'});return}
+        c.ack=null
+        const now=Date.now(),room=handle(c,m,now)
+        const resumed=link.connected(c,m,now)
+        if(m.compact===1 && (!c.pack || m.action==='follow' || m.check || m.action==='create' || m.action==='join'))
           c.pack=require('./wire').packer()
-        send(c,{id:m.id,room})
+        send(c,{id:m.id,room,...(c.ack?{ack:c.ack}:{}),...(resumed?{resumed:true}:{})})
         if(m.action==='start') report('开局成功，真人 '+room.seated.filter(Boolean).length+' 位，电脑 '+room.seated.filter(x=>!x).length+' 位')
       }catch(e){
         const error=/^[\u4e00-\u9fff]/.test(e.message)?e.message:'操作无效'
@@ -155,18 +180,12 @@ function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
         }
         continue
       }
-      if(r.state==='playing' && r.deadline<=now && [...clients].some(c=>c.code===code&&r.users.includes(c.uid))){
+      if(link.due(r,now)){
         R.move(r,R.bot(r.game),now);r.rev++;r.expires=now+14400000;broadcast(r,null,now)
       }
     }
   }
-  function ping(){
-    for(const c of clients) {
-      if(c.misses>=2){c.terminate();continue}
-      c.misses++;c.ping()
-    }
-  }
-  return {attach,tick,ping,handle,get primary(){return primary},status:()=>{const r=rooms.get(primary);return {code:primary,seated:r?r.users.map(Boolean):Array(6).fill(false),count:r?r.users.filter(Boolean).length:0,state:r?r.state:'waiting'}}}
+  return {attach,tick,ping:link.ping,handle,get primary(){return primary},status:()=>{const r=rooms.get(primary);return {code:primary,seated:r?r.users.map(Boolean):Array(6).fill(false),count:r?r.users.filter(Boolean).length:0,state:r?r.state:'waiting'}}}
 }
 function makeServer({voiceEnabled=process.env.TABLE_VOICE==='on'}={}){
   const hub=makeHub(msg=>console.info(msg),true,voiceEnabled)
@@ -199,7 +218,7 @@ function makeServer({voiceEnabled=process.env.TABLE_VOICE==='on'}={}){
     ws.handleUpgrade(req,socket,head,c=>hub.attach(c))
   })
   server.once('listening',()=>{
-    const clock=setInterval(()=>hub.tick(),200),heartbeat=setInterval(hub.ping,20000)
+    const clock=setInterval(()=>hub.tick(),200),heartbeat=setInterval(hub.ping,3500)
     server.once('close',()=>{clearInterval(clock);clearInterval(heartbeat)})
   })
   return {server,hub}

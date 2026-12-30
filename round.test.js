@@ -167,7 +167,7 @@ test('浏览器慢响应保留连接，断线后自动拉取已生效的出牌�
     assert(timer,'missing timer '+ms);timers.delete(timer[0]);timer[0]();await flush()
   }
   await game.join(r.code)
-  game.show();await fire(150);await fire(8000)
+  game.show();await fire(150);await fire(2300)
   assert.equal(sockets[0].readyState,1)
   sockets[0].reply();await fire(450)
   sockets[0].reply();await flush()
@@ -175,8 +175,9 @@ test('浏览器慢响应保留连接，断线后自动拉取已生效的出牌�
   const play=game.action('play');await flush()
   assert.equal(r.game.step,1)
   sockets[0].close();await play
-  assert.equal(elements.message.hidden,false)
-  await fire(450)
+  assert(game.u.disconnected)
+  assert.equal(elements.message.hidden,true)
+  await fire(150)
   assert.equal(sockets.length,2);assert.equal(elements.message.hidden,true)
   assert.deepEqual(ops,['join','sync','sync','play','sync'])
   assert.equal(game.u.v.game.hand.length,26)

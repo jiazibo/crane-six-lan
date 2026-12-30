@@ -100,11 +100,29 @@ function dispatch(r,uid,e,now=Date.now(),rng=Math.random) {
   r.rev++;r.expires=now+4*3600000
   return true
 }
-function view(r,uid,now=Date.now()) {
-  const me=r.users.indexOf(uid)
-  if(!uid || me<0) throw Error('尚未入座')
+function partners(r,me){
+  const g=r.game
+  if(me<0 || r.state!=='playing' || !g || g.hands[me].length || !g.finish.includes(me))return []
+  return [(me+2)%6,(me+4)%6].filter(i=>g.hands[i].length)
+}
+function snapshot(r,me,game,now){
   return {me,host:r.host,code:r.code,rev:r.rev,state:r.state,round:r.round,dealId:r.dealId||0,
-    levels:r.levels,seated:r.users.map(Boolean),result:r.result,game:r.game?G.view(r.game,me):null,
+    levels:r.levels,seated:r.users.map(Boolean),result:r.result,game,
     turnMs:turnMs(r),remaining:Math.max(0,r.deadline-now)}
 }
-module.exports={DEAL_MS,create,dispatch,view,begin,move,bot,turnMs}
+function view(r,uid,now=Date.now(),follow){
+  const me=r.users.indexOf(uid)
+  if(!uid || me<0)throw Error('尚未入座')
+  const game=r.game?G.view(r.game,me):null
+  const choices=partners(r,me)
+  if(choices.length){
+    const seat=choices.includes(follow)?follow:choices[0]
+    game.partner={seat,hand:r.game.hands[seat].slice()}
+  }
+  return snapshot(r,me,game,now)
+}
+function watch(r,now=Date.now()){
+  const game=r.game?{...G.view(r.game,0),hand:[],watchHands:r.game.hands.map(h=>h.slice())}:null
+  return {...snapshot(r,-1,game,now),spectator:true}
+}
+module.exports={DEAL_MS,create,dispatch,view,watch,partners,begin,move,bot,turnMs}

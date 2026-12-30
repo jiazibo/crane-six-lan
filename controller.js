@@ -40,7 +40,7 @@ function create(platform) {
   const u={rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
     starting:false,beforeArrange:null,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
   let screen,photo,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
-  let requestId=0,failures=0,recovering=false
+  let requestId=0,failures=0,recovering=false,unconfirmed=null
   let busyAction='',waitingStart=null,waitingExit=null
   let clockTimer,frame=null,deadline=0,pausedAt=0
   let lastPrompt='',pulseStart=null
@@ -91,7 +91,7 @@ function create(platform) {
     deadline=same?Math.min(deadline,end):end
     if(!same){
       u.motion=null
-      if(visible && u.panel!=='log' && sameRound && old.state==='playing' && v.game && v.game.step===old.game.step+1){
+      if(!v.spectator && visible && u.panel!=='log' && sameRound && old.state==='playing' && v.game && v.game.step===old.game.step+1){
         const move=v.game.history[0]
         const quick=u.mode==='local' && (u.speed || u.fast)
         const duration=quick?(u.speed?105:210):v.state==='finished'?900:560
@@ -228,16 +228,17 @@ function create(platform) {
       hintIndex=0
     }
     updateLayout(v,old)
-    u.v=v
+    u.v=v;u.disconnected=false
     present(v,old)
-    if(ended){
+    if(ended && !v.spectator){
       platform.save('arrange_cloud',null)
       toast('本局已结束，不计分，可重新开局')
     }else if(old && old.host!==v.host && v.host===v.me)toast('原房主已离桌，你已成为房主')
     if(u.mode==='cloud'){
       failures=0;recovering=false
       // The server pushes every change. Poll only as a fallback or for autoplay.
-      schedule(v.state==='playing' && u.fast && v.game.turn===v.me?950:8000)
+      u.disconnected=false
+      schedule(v.state==='playing' && u.fast && v.game.turn===v.me?950:3000)
     }
     else if(v.state==='playing'){
       const timed=v.game.turn===v.me && !u.fast
@@ -249,7 +250,7 @@ function create(platform) {
     const r=u.saved
     r.rev++
     platform.save('local',r)
-    accept(R.view(r,'me'))
+    accept(R.view(r,'me',Date.now(),u.v?.dealId===r.dealId?u.v.game?.partner?.seat:undefined))
   }
   function startLocal(fresh) {
     if(remoteBusy)return toast('正在连接好友房')
@@ -264,12 +265,22 @@ function create(platform) {
     localUpdate()
   }
   function home(){
+    u.watchers=0;u.signals=null;u.disconnected=false;unconfirmed=null;recovering=false;failures=0
     stopDrawing();u.motion=null;u.dealing=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
     u.editing=false;u.undo=[];u.layout=null;u.beforeArrange=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice=''
     updatePrompt(Date.now());render()
   }
+  function stopWatching(){
+    platform.roomHome?.()
+    u.code=platform.read('code')||''
+    home()
+  }
   function leaveHome(info){
+    if(u.v?.spectator){
+      stopWatching()
+      return toast('观战已结束')
+    }
     if(info.closed)platform.save('ticket_'+info.code,null)
     u.code='';platform.save('code','');platform.save('pausedRoom','')
     platform.save('arrange_cloud',null)
@@ -299,32 +310,65 @@ function create(platform) {
     if(remoteBusy){waitingExit={kind,request};return}
     return cloud(kind,request)
   }
+  function rememberMove(code,id){
+    unconfirmed=id
+    platform.save('pendingMove_'+code,id)
+  }
+  function confirmMove(code,op,res,checking){
+    if(!op || op!==unconfirmed)return
+    const result=res.ack?.op===op?res.ack.result:null
+    rememberMove(code,null)
+    if(result==='timeout')toast('已超时，本次由电脑代出')
+    else if(result==='missing')toast('上次出牌未生效，已更新牌桌')
+    else if(checking)toast(result==='applied'?'上次出牌已生效':'已同步，请核对牌谱')
+    else if(u.notice==='正在确认出牌结果'){u.notice='';render()}
+  }
   async function cloud(action,extra={}) {
     // Supersede a read, never a changing command. The wire decoder still sees
     // every frame in order, but a late read cannot release a newer write's lock.
-    const preempt=busyAction==='sync' && ['play','seat','next'].includes(action)
+    if(action==='play' && unconfirmed)return toast('正在确认出牌结果')
+    const preempt=busyAction==='sync' && ['play','seat','next','follow'].includes(action)
     if(remoteBusy && !preempt)return
     const start=epoch,id=++requestId
     remoteBusy=true;busyAction=action
+    const request=Object.assign({action,code:u.code,rev:u.v?u.v.rev:0},extra)
+    if(action==='sync' && u.v?.spectator)request.action='watch'
+    if(action==='sync' && u.v?.game?.partner){
+      request.follow=u.v.game.partner.seat;request.dealId=u.v.dealId
+    }
+    if(action==='join')unconfirmed=platform.read('pendingMove_'+request.code)||null
+    if(action==='play'){
+      request.op=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+id
+      rememberMove(request.code,request.op)
+    }else if(unconfirmed && (action==='sync'||action==='join'))request.check=unconfirmed
     try {
-      const res=await platform.call(Object.assign({action,code:u.code,rev:u.v?u.v.rev:0},extra))
+      const res=await platform.call(request)
       if(start!==epoch || id!==requestId)return
-      if(res.error)throw Error(res.error)
+      if(res.error){
+        if(request.op)rememberMove(request.code,null)
+        throw Error(res.error)
+      }
       if(res.room.left)return leaveHome(res.room)
+      if(action==='create')unconfirmed=null
       if(action==='join'||action==='create')platform.save('pausedRoom','')
-      u.mode='cloud';u.code=res.room.code;platform.save('code',u.code)
+      u.mode='cloud';u.code=res.room.code
+      if(!res.room.spectator)platform.save('code',u.code)
       if(!u.v || res.room.code!==u.v.code || res.room.rev>=u.v.rev)accept(res.room)
+      if(res.resumed)toast('已回到牌桌，断线托管已结束')
+      confirmMove(request.code,request.op||request.check,res,!!request.check)
     } catch(e) {
       if(start!==epoch || id!==requestId)return
       const msg=e.message||'网络异常，稍后重试'
-      if(/房间已失效|找不到这个房间|未入座/.test(msg) && (!extra.code || u.code===extra.code)) {
+      if(action!=='watch' && /房间已失效|找不到这个房间|未入座/.test(msg) && (!extra.code || u.code===extra.code)) {
         leaveHome({code:u.code,closed:/房间已失效|找不到这个房间/.test(msg)})
       }
-      if(!u.v || action!=='sync' || !e.transient)
+      if(request.op && !e.transient)rememberMove(request.code,null)
+      if(!u.v || !e.transient || !['sync','play'].includes(action))
         toast(msg.length>23?'连接失败，请检查网络或重新打开邀请链接':msg)
       if(u.v){
         recovering=true
-        schedule(Math.min(6000,450*2**Math.min(failures++,4)))
+        const delay=Math.min(6000,450*2**Math.min(failures++,4))
+        schedule(request.op?150:delay)
       }
     } finally {
       if(start===epoch && id===requestId){
@@ -352,7 +396,7 @@ function create(platform) {
     if(!visible || !u.v) return
     const v=u.v,g=v.game
     if(u.mode==='cloud') {
-      if(!recovering && v.state==='playing' && u.fast && g.turn===v.me) {
+      if(!unconfirmed && !recovering && v.state==='playing' && u.fast && g.turn===v.me) {
         const hands=g.counts.map(n=>({length:n}))
         hands[v.me]=g.hand
         cloud('play',{ids:R.bot(Object.assign({},g,{hands}))})
@@ -394,12 +438,27 @@ function create(platform) {
   }
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
+    if(v?.spectator){
+      if(act==='back'||act==='exitMenu')return stopWatching()
+      if(!['rules','score','log','logPage','close'].includes(act))return
+    }
     if(u.dealing && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage'].includes(act))return
     if(['arrange','restore','edit','done','byRank','undo','group','ungroup','pickGroup'].includes(act))return editAction(act,arg)
     if(u.editing && ['play','pass','hint','auto'].includes(act))return
     switch(act) {
       case 'create':if(await platform.create())return cloud('create');return
       case 'seat':return cloud('seat',{seat:arg})
+      case 'watch':{
+        const code=(await platform.ask(true))?.trim()
+        if(!code)return
+        if(!/^[1-9]\d{5}$/.test(code))return toast('请输入六位房号')
+        return cloud('watch',{code})
+      }
+      case 'follow':{
+        if(!g?.partner || arg===g.partner.seat)return
+        if(u.mode==='cloud')return cloud('follow',{seat:arg,dealId:v.dealId})
+        return accept(R.view(u.saved,'me',Date.now(),arg))
+      }
       case 'join':{const code=await platform.ask();if(code)join(code.trim());return}
       case 'resume':return join(u.code)
       case 'copy':platform.copy(v.code);return
@@ -548,6 +607,17 @@ function create(platform) {
     hide(){
       if(!visible)return
       pausedAt=Date.now();visible=false;up(true);clearTimeout(timer);stopDrawing();u.motion=null
+    },
+    notify:toast,
+    signal(code,levels,watchers=0){
+      if(u.mode!=='cloud' || code!==u.code || !Array.isArray(levels) || levels.length!==6)return
+      u.signals=levels;u.watchers=watchers;render()
+    },
+    disconnected(){
+      if(u.mode!=='cloud' || !u.v)return
+      u.disconnected=true;recovering=true
+      updatePrompt(Date.now());render()
+      if(!remoteBusy)schedule(180)
     },
     reconnect(){
       if(u.mode!=='cloud' || !u.v)return
