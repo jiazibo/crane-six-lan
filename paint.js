@@ -414,11 +414,7 @@ function paint(ui,ctx,H,image,W=390) {
     const n=ui.chosen.length
     const warn=n && g.top && side(g.top.seat)===ally && C.identify(ui.chosen,g.level,g.top)
     const label=warn?'压队友 · '+n+' 张':'出牌'+(n?'  '+n:'')
-    button(x,y,w,h,label,'play',!n?'off':warn?'red':'gold',null,w<118 && warn?14:16)
-  }
-  function flushButton(x,y,w,h){
-    const count=A.flushes(g.hand,g.level,ui.layout).length
-    button(x,y,w,h,'同花顺 '+count,'flush',count?'plain':'off',null,14)
+    button(x,y,w,h,label,'play',!n?'off':warn?'red':'gold')
   }
   function turnBanner(){
     const urgent=ui.seconds<=10,flash=ui.turnPulse||0
@@ -607,10 +603,31 @@ function paint(ui,ctx,H,image,W=390) {
     rect(15,43,W-30,bottom-48,skin.angular?4:19,null,skin.trim+'68')
   }
   function arrangeButtons(x,y,h){
-    const restore=!!ui.beforeArrange,w=restore?76:wide?90:87
-    button(x,y,w,h,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,14)
-    if(restore)button(x+w+5,y,49,h,'恢复','restore','gold',null,14)
-    button(x+w+(restore?59:wide?8:7),y,w,h,'手动理牌','edit','plain',null,14)
+    // Keep the finder beside auto-arrange, separate from the play controls.
+    const end=wide?Math.min(W-332,x+308):385
+    const restore=!!ui.beforeArrange
+    if(g.hand.length>=5 && !T.pending(g)){
+      const count=A.flushes(g.hand,g.level,ui.layout).length
+      button(x,y,38,h,'花','flush',count?'plain':'off',null,17)
+      if(count){
+        const w=count>9?20:16
+        rect(x+31-w/2,y-3,w,16,8,'#b52f3c','#fff4dd',1)
+        text(String(count),x+31,y+5.5,11,'#fff',750)
+      }
+      x+=45
+    }
+    const gap=5,autoWidth=40
+    const restoreWidth=restore?42:0
+    const w=Math.min(90,Math.floor((end-x-autoWidth-2*gap-(restore?restoreWidth+gap:0))/2))
+    const size=w<70?13:14
+    button(x,y,w,h,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,size)
+    x+=w+gap
+    if(restore){
+      button(x,y,restoreWidth,h,'恢复','restore','gold',null,14)
+      x+=restoreWidth+gap
+    }
+    button(x,y,w,h,'手动理牌','edit','plain',null,size)
+    link('托管',x+w+gap+autoWidth/2,y+h/2,'auto',muted,autoWidth)
   }
   function wideActions(mine,pending,online){
     const y=H-156,h=37
@@ -626,25 +643,17 @@ function paint(ui,ctx,H,image,W=390) {
       return
     }
     const arrange=ui.layout && !ui.fast && g.hand.length>1
-    if(arrange){
-      arrangeButtons(109,y,h)
-    }
-    link(ui.fast?'取消托管':'托管',arrange?(ui.beforeArrange?351:334):161,y+19,'auto',ui.fast?gold:muted,arrange?(ui.beforeArrange?48:60):88)
-    const finder=arrange && !pending && g.hand.length>=5
-    if(finder)flushButton(W-204,y,83,h)
+    if(arrange)arrangeButtons(109,y,h)
+    else link(ui.fast?'取消托管':'托管',161,y+19,'auto',ui.fast?gold:muted,88)
     if(pending && mine && !ui.fast){
       button(W-318,y,96,h,'推荐','hint')
       button(W-212,y,197,h,g.tribute.phase==='choose'?'确认选贡':'确认还贡','play',ui.chosen.length?'gold':'off')
-    }else if(mine && finder){
-      button(W-324,y,54,h,'过牌','pass',g.top?'plain':'off')
-      button(W-264,y,54,h,'提示','hint')
-      playButton(W-115,y,105,h)
     }else if(mine && !ui.fast){
       button(W-324,y,79,h,'过牌','pass',g.top?'plain':'off')
       button(W-236,y,79,h,'提示','hint')
       playButton(W-148,y,133,h)
-    }else if(ui.chosen.length)link('取消选牌',W-63,y+19,'clear',gold,100)
-    else if(!online)link(ui.speed?'恢复常速':'加快节奏',W-63,y+19,'speed',muted,100)
+    }else if(ui.chosen.length)link('取消选牌',W-81,y+19,'clear',gold,100)
+    else if(!online)link(ui.speed?'恢复常速':'加快节奏',W-81,y+19,'speed',muted,110)
   }
   function position(i){
     // Coordinates run clockwise from the bottom. Increasing seats play to the right.
@@ -852,8 +861,7 @@ function paint(ui,ctx,H,image,W=390) {
         text(ui.drop?'松手移到金线处':ui.chosen.length?'已选 '+ui.chosen.length+' 张 · 可拖动':'点选成组，拖动换位',205,base-39,14,cream,550)
         button(289,base-57,87,34,'完成','done','gold',null,15)
       }else{
-        arrangeButtons(ui.beforeArrange?116:125,base-57,34)
-        link('托管',ui.beforeArrange?352:348,base-39,'auto',muted,ui.beforeArrange?44:62)
+        arrangeButtons(116,base-57,34)
       }
     }else{
       if(g.top?.seat===me)showMyInfo(64,base-38)
@@ -867,8 +875,6 @@ function paint(ui,ctx,H,image,W=390) {
     hand(ui.layout?ui.layout.order:g.hand,base,g.level)
     if(!g.hand.length) text('已出完手牌  ·  等待结算',195,base+70,16,muted)
     const y=base-147
-    const finder=canArrange && !ui.editing && !pending && g.hand.length>=5
-    if(finder)flushButton(147,y,88,43)
     if(ui.editing) {
       const grouped=ui.layout.groups.some(ids=>ids.some(id=>ui.chosen.includes(id)))
       button(23,y,78,41,'成组','group',ui.chosen.length>=2?'gold':'off',null,15)
@@ -878,16 +884,12 @@ function paint(ui,ctx,H,image,W=390) {
     }else if(pending && mine && !ui.fast) {
       button(44,y,104,43,'推荐','hint')
       button(158,y,188,43,t.phase==='choose'?'确认选贡':'确认还贡','play',ui.chosen.length?'gold':'off')
-    } else if(mine && finder){
-      button(17,y,58,43,'过牌','pass',g.top?'plain':'off')
-      button(82,y,58,43,'提示','hint')
-      playButton(242,y,131,43)
     } else if(mine && !ui.fast) {
       button(31,y,80,43,'过牌','pass',g.top?'plain':'off')
       button(120,y,80,43,'提示','hint')
       playButton(209,y,150,43)
-    } else if(ui.chosen.length) link('取消选牌',finder?307:195,y+20,'clear')
-    else if(!online)link(ui.speed?'恢复常速':'加快节奏',finder?307:195,y+20,'speed',muted,110)
+    } else if(ui.chosen.length) link('取消选牌',195,y+20,'clear')
+    else if(!online)link(ui.speed?'恢复常速':'加快节奏',195,y+20,'speed',muted,110)
   }
   function result() {
     const a=v.result
