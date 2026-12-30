@@ -51,7 +51,10 @@ function create(platform) {
   let clockTimer,frame=null,deadline=0,pausedAt=0
   let lastPrompt='',pulseStart=null
   u.feel=F.preferences(platform.read('feel'))
-  const fx=F.feedback(()=>u.feel)
+  const fx=F.feedback(()=>u.feel,status=>{
+    u.callStatus=status
+    if(u.panel==='feel')render()
+  })
   let lastDeal=-1,throwFrom=null
   function reduced(){return !!platform.reducedMotion?.()}
   // Hand transitions take a snapshot of screen coordinates, never game state.
@@ -103,7 +106,10 @@ function create(platform) {
     }
     if(u.panel!=='feel')return
     if(act==='feelMode' && Object.hasOwn(F.presets,arg)){
-      u.feel=F.preferences({mode:arg,swipe:u.feel.swipe,combine:u.feel.combine})
+      const {swipe,combine,speech,speaker}=u.feel
+      u.feel=F.preferences({mode:arg,swipe,combine,speech,speaker})
+    }else if(act==='speaker' && ['female','male'].includes(arg)){
+      u.feel.speaker=arg;u.feel.speech=true
     }else if(act==='feelOption' && ['sound','speech','haptic','swipe','combine'].includes(arg)){
       u.feel[arg]=!u.feel[arg]
     }else return
@@ -111,8 +117,7 @@ function create(platform) {
     fx.stop();fx.unlock()
     if(arg==='sound' || act==='feelMode')fx.cue('snapTest')
     if(arg==='haptic')fx.cue('ready')
-    u.voiceMissing=u.feel.speech && !fx.chooseVoice()
-    if(u.feel.speech && (arg==='speech'||act==='feelMode'))fx.say({ids:[5,18]},0)
+    if(u.feel.speech && (arg==='speech'||act==='speaker'))fx.say({ids:[4,17]},0,true)
     render()
   }
   function updatePrompt(now){
@@ -210,7 +215,7 @@ function create(platform) {
           u.motion=flight(move,move.seat,mine?playedFrom(move.ids):null)
         }
         if(!v.game.top && old.game.top && u.motion)u.motion.collect=F.onTable(old.game)
-        if(!u.speed)fx.say(move,v.game.level)
+        if(u.mode!=='local' || !u.speed)fx.say(move,v.game.level)
         if(move.ids.length && !v.game.counts[move.seat])fx.cue('finish')
       }
     }
@@ -230,7 +235,7 @@ function create(platform) {
     if(gesture)clearTimeout(gesture.dwell)
     gesture=null;u.drop=null;u.dragging=null;u.brush=null
   }
-  function clear(){u.chosen=[];hintIndex=0;endGesture()}
+  function clear(){u.chosen=[];u.flower=null;hintIndex=0;endGesture()}
   function toggleGroup(ids){
     const all=ids.every(id=>u.chosen.includes(id))
     u.chosen=all?u.chosen.filter(id=>!ids.includes(id)):Array.from(new Set(u.chosen.concat(ids)))
@@ -243,7 +248,7 @@ function create(platform) {
     platform.save('arrange_'+u.mode,{key:layoutKey(v),layout:u.layout,undo:u.undo})
   }
   function closeTools(){
-    if(['sorting','flowers','feel'].includes(u.panel))u.panel=''
+    if(['sorting','feel'].includes(u.panel))u.panel=''
     endGesture()
   }
   function updateLayout(v,old){
@@ -293,49 +298,43 @@ function create(platform) {
     const flowers=next.groups.filter(ids=>C.identify(ids,level)?.kind==='同花顺').length
     toast(turns+'手 · '+(bombs-flowers)+'炸 · '+flowers+'同花顺 · '+singles+'单 · 锁定'+A.lockedGroups(next).length+'组')
   }
-  function flowerAction(act,arg){
+  function selectFlush(){
+    if(u.panel)return
     const g=u.v.game
-    const plan=A.flushPlan(u.layout,g.level)
-    const main=u.safeRuns?plan.safe:plan.main,other=plan.other
-    if(act==='flush'){
-      if(!plan.main.length)return toast('未锁定的牌里没有同花顺')
-      u.panel='flowers';u.safeRuns=false;u.alt=false;u.page=0;u.notice=''
-      return render()
-    }
-    if(u.panel!=='flowers')return
-    const list=u.alt?other:main
-    if(act==='safeRuns'){
-      u.safeRuns=!u.safeRuns;u.page=0;u.alt=false
-    }else if(act==='alternatives'){
-      u.alt=!u.alt;u.page=0
-    }else if(act==='flowerPage'){
-      u.page=Math.min(Math.max(0,u.page+arg),Math.ceil(list.length/3)-1)
-    }else if(act==='chooseRun'){
-      const m=list[arg]
-      if(!m)return
-      closeTools();clear();u.chosen=m.ids.slice()
-      const blocked=g.turn===u.v.me && g.top && !C.identify(m.ids,g.level,g.top)
-      return toast(m.label+(m.bomb?' · 会拆炸弹':m.split?' · 会拆组':'')+(blocked?' · 压不住':''))
-    }else if(act==='groupRuns' && main.length){
-      let next=u.layout
-      for(const m of main){
-        const slot=next.order.findIndex(id=>m.ids.includes(id))
-        next=A.move(next,m.ids,slot,true,true,g.level)
-        // Display the chosen run in sequence, including the wild's actual slot.
-        const group=next.groups.find(ids=>ids.includes(m.ids[0]))
-        const order=next.order.slice()
-        order.splice(order.indexOf(group[0]),5,...m.ids)
-        next=A.reconcile({...next,order},order,g.level)
-      }
-      closeTools();changeLayout(A.keepRows(next));fx.cue('group')
-      return toast('已锁定 '+main.length+' 套同花顺 · 可撤销')
-    }
+    const {choices,main,safe}=A.flushPlan(u.layout,g.level)
+    if(!choices.length)return toast('未锁定的牌里没有同花顺')
+    const previous=choices.findIndex(m=>u.chosen.length===5 && m.ids.every(id=>u.chosen.includes(id)))
+    clear();u.notice=''
+    if(previous===0 && choices.length===1){fx.cue('release');return render()}
+    const index=(previous+1)%choices.length,m=choices[index]
+    const batch=m.bomb?main:safe
+    u.chosen=m.ids.slice()
+    u.flower={ids:u.chosen,index,count:choices.length,
+      batch:batch.length>1 && batch.some(run=>run.ids.every(id=>m.ids.includes(id)))?batch:null}
+    fx.cue('select')
+    const blocked=g.turn===u.v.me && g.top && !C.identify(m.ids,g.level,g.top)
+    const note=[m.uses?m.label:'',m.bomb?'会拆炸弹':m.split?'会拆组':'',blocked?'压不住':''].filter(Boolean)
+    if(note.length)return toast(note.join(' · '))
     render()
+  }
+  function lockFlushes(){
+    if(u.panel || !u.flower?.batch || u.flower.ids!==u.chosen)return
+    const level=u.v.game.level, batch=u.flower.batch
+    let next=u.layout
+    for(const m of batch){
+      const slot=next.order.findIndex(id=>m.ids.includes(id))
+      next=A.move(next,m.ids,slot,true,true,level)
+      const group=next.groups.find(ids=>ids.includes(m.ids[0]))
+      const order=next.order.slice()
+      order.splice(order.indexOf(group[0]),5,...m.ids)
+      next=A.reconcile({...next,order},order,level)
+    }
+    changeLayout(A.keepRows(next));fx.cue('group')
+    toast('已锁定 '+batch.length+' 套同花顺 · 可撤销')
   }
   function editAction(act,arg){
     if(!u.layout || u.fast || u.dealing || u.preview || u.v.game.partner)return
-    if(u.panel==='flowers' && !['safeRuns','alternatives','flowerPage','chooseRun','groupRuns'].includes(act))return
-    if(u.panel && !['sorting','flowers','feel'].includes(u.panel))return
+    if(u.panel && !['sorting','feel'].includes(u.panel))return
     const g=u.v.game
     switch(act){
       case 'sorting':
@@ -378,7 +377,8 @@ function create(platform) {
         if(ids)toggleGroup(ids)
         break
       }
-      default:return flowerAction(act,arg)
+      case 'flush':return selectFlush()
+      case 'groupRuns':return lockFlushes()
     }
     render()
   }
@@ -595,7 +595,7 @@ function create(platform) {
     } else if(v.state==='playing') {
       const timed=g.turn===v.me && !u.fast
       if(timed && Date.now()<deadline){schedule(deadline-Date.now());return}
-      if(!timed && ((u.panel && !['flowers','sorting','feel'].includes(u.panel)) || gesture)){schedule(350);return}
+      if(!timed && ((u.panel && !['sorting','feel'].includes(u.panel)) || gesture)){schedule(350);return}
       R.move(u.saved,R.bot(u.saved.game),Date.now());localUpdate()
     }
   }
@@ -638,7 +638,7 @@ function create(platform) {
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
     if(u.preview && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage','themes','chooseTheme'].includes(act))return
-    if(['sorting','flowers','feel'].includes(u.panel) && ['auto','play','pass','hint'].includes(act))return
+    if(['sorting','feel'].includes(u.panel) && ['auto','play','pass','hint'].includes(act))return
     if(u.panel==='themes'){
       if(act==='chooseTheme'){
         if(!Themes.all.some(t=>t.id===arg))return
@@ -655,9 +655,9 @@ function create(platform) {
       if(!['rules','score','log','logPage','close'].includes(act))return
     }
     if(u.dealing && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage'].includes(act))return
-    if(['feel','feelMode','feelOption'].includes(act))return feelAction(act,arg)
+    if(['feel','feelMode','feelOption','speaker'].includes(act))return feelAction(act,arg)
     if(['arrange','sorting','mode','preference','lock','byRank','undo','group','ungroup','pickGroup',
-        'flush','safeRuns','alternatives','flowerPage','chooseRun','groupRuns'].includes(act))return editAction(act,arg)
+        'flush','groupRuns'].includes(act))return editAction(act,arg)
     switch(act) {
       case 'create':if(await platform.create())return cloud('create');return
       case 'seat':return cloud('seat',{seat:arg})
@@ -899,7 +899,7 @@ function create(platform) {
         render();return
       }
       if(u.mode==='cloud' && u.v && v.rev>u.v.rev)accept(v)
-    },up:(x,y)=>up(false,x,y),cancel:()=>up(true),action,join,
+    },up:(x,y)=>{fx.unlock();return up(false,x,y)},cancel:()=>up(true),action,join,
     setScreen(ctx,H,W=390){
       if(screen && (screen.W!==W || screen.H!==H)){
         u.glide=null;u.positions=null

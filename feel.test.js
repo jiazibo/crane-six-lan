@@ -118,7 +118,7 @@ test('首次接触目标后离开、拖动标签、关闭合组均不意外合�
 test('单机甩牌、减少动态效果、断线期间手势、沉浸与极速偏好独立',async t=>{
   const {game,tap,u,g,pull,store}=await fixture(t,{online:false,reduced:true})
   tap('sorting');tap('feel');tap('feelMode','full');tap('feelOption','haptic');tap('close')
-  assert.deepEqual(store.feel,{mode:'full',speech:true,sound:true,haptic:false,swipe:true,combine:true})
+  assert.deepEqual(store.feel,{mode:'full',speech:true,speaker:'female',sound:true,haptic:false,swipe:true,combine:true})
   tap('card',10);pull(10);game.up()
   assert.equal(g.step,1);assert.deepEqual(g.top.ids,[10]);assert(!u.motion && !u.glide)
   assert.equal(F.duration('fast',{ids:[5]}),80)
@@ -142,7 +142,7 @@ test('点数和报牌使用本局级牌，落牌时长随牌型变化',()=>{
   assert.deepEqual(moves.map(ids=>F.duration('classic',C.identify(ids,0))),[130,160,190,300,250,500])
   assert.equal(F.words({ids:[5,18]},5),'对七')
   assert.equal(F.words({ids:[53]},0),'大王')
-  assert.equal(F.words({ids:[]},0),'过')
+  assert.equal(F.words({ids:[]},0),'不要')
 })
 test('真实纸牌音频可解码、开关生效，不支持声音或震动时不阻断游戏',()=>{
   const play=[],old=globalThis.AudioContext

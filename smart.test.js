@@ -116,8 +116,15 @@ test('十连同花显示两套和四种备选，全部成组仅记一步，可�
   const {tap,u,calls,get}=await table(t,[1,2,3,4,5,6,7,8,9,10])
   const before=structuredClone(u.layout),plan=A.flushPlan(u.layout,0)
   assert.equal(plan.main.length,2);assert.equal(plan.other.length,4)
-  tap('flush');assert(!get('play'));tap('alternatives');tap('flowerPage',1)
-  assert(get('chooseRun',3));tap('alternatives');tap('groupRuns')
+  const seen=new Set()
+  for(let i=0;i<6;i++){
+    tap('flush');assert(!u.panel && get('play') && get('flush'))
+    assert.equal(u.chosen.length,5)
+    seen.add(C.identify(u.chosen,0).high)
+    assert.deepEqual(u.layout,before)
+  }
+  assert.equal(seen.size,6)
+  tap('flush');tap('groupRuns')
   assert.equal(A.lockedGroups(u.layout).length,2)
   assert.equal(A.flushPlan(u.layout,0).main.length,0)
   assert.equal(u.undo.length,1);tap('undo');assert.deepEqual(u.layout,before)
@@ -131,9 +138,9 @@ test('同花顺最大套数可用重复牌及一张配牌释放共享点数，�
     assert(main.every(m=>C.identify(m.ids,0).kind==='同花顺'))
   }
 })
-test('保炸切换可避开冲突，未锁定残组失效后回到散牌，玩家自定义组保留',async t=>{
+test('点花优先选不拆炸的天然同花顺，未锁定残组失效后回到散牌，玩家自定义组保留',async t=>{
   const {tap,u}=await table(t,[1,2,3,4,5,18,31,44,34,35,36,37,38])
-  tap('arrange');tap('flush');tap('safeRuns');tap('groupRuns')
+  tap('arrange');tap('flush');assert.deepEqual([...u.chosen].sort(),[34,35,36,37,38]);tap('lock')
   assert.equal(A.lockedGroups(u.layout).length,1)
   assert(u.layout.groups.some(g=>C.identify(g,0).bomb===4))
   const layout={order:[1,2,3,4,5,7,9],groups:[[1,2,3,4,5],[7,9]],manualIds:[7,9]}
@@ -150,11 +157,37 @@ test('必须拆组时先拆普通组再拆锁定组，提示不会修改分组',
 test('竖屏三套同花顺批量锁定后用散牌补行，三组不跨行也不重排锁定牌',async t=>{
   const hand=[53,52,13,12,25,11,10,22,8,6,5,18,31,44,4,3,2,1,16,29,42,9,17,20,21,46,49]
   const {tap,u}=await table(t,hand)
-  tap('flush');tap('groupRuns')
+  tap('flush');assert(!u.notice);tap('flush');assert.match(u.notice,/拆炸/);tap('groupRuns')
   assert.equal(A.lockedGroups(u.layout).length,3)
   for(const g of u.layout.groups){
     assert.equal(new Set(u.hits.filter(h=>h.act==='card' && g.includes(h.arg)).map(h=>h.row)).size,1)
     assert(C.identify(g,0))
   }
   assert.deepEqual(C.sort(u.layout.order,0),C.sort(hand,0))
+})
+
+test('花直接选中五张，不动锁定组；无可用方案时不清空手选牌',async t=>{
+  const {tap,u,calls,game}=await table(t,[1,2,3,4,5,55,56,57,58,59,52])
+  tap('flush')
+  const a=u.chosen.slice()
+  assert.equal(a.length,5)
+  tap('flush')
+  const b=u.chosen.slice()
+  assert.equal(new Set([...a,...b]).size,10)
+  tap('group')
+  assert.equal(A.lockedGroups(u.layout).length,1)
+  tap('flush');assert.deepEqual(new Set(u.chosen),new Set(a))
+  tap('group');assert.equal(A.lockedGroups(u.layout).length,2)
+  tap('card',52)
+  await game.action('flush')
+  assert.match(u.notice,/没有同花顺/);assert.deepEqual(u.chosen,[52])
+  assert(!u.panel);assert.deepEqual(calls,['join'])
+})
+test('花选好后可直接出牌，取消重选从第一套开始',async t=>{
+  const {tap,u,calls,get}=await table(t,[1,2,3,4,5,6,7,8,9,10,52])
+  tap('flush');const first=u.chosen.slice()
+  tap('flush');tap('clear');assert(!u.chosen.length)
+  tap('flush');assert.deepEqual(u.chosen,first)
+  assert(get('play') && !u.panel);assert.deepEqual(calls,['join'])
+  tap('play');assert.deepEqual(calls,['join','play'])
 })

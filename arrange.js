@@ -358,13 +358,24 @@ function flushPlan(layout,level){
         hand.filter(c=>!C.wild(c,level) && C.value(c)===C.value(id) && !main.some(m=>m.ids.includes(c))).length<4))
       run.bomb=true
   }
-  const runs=new Set(main.map(m=>m.suit+'/'+m.high))
+  const runKey=m=>m.suit+'/'+m.high
+  const runs=new Set(main.map(runKey))
   // Keep the alternatives consistent with the five cards the server will
   // validate. Do not list optional wild substitutions as additional runs.
-  const other=flushes(hand,level,{groups}).filter(m=>!runs.has(m.suit+'/'+m.high))
+  const singles=flushes(hand,level,{groups})
     .map(m=>assign({...m,faces:m.ids.map(c=>c%54)},hand))
   const protectedRuns=materialize(safe).filter(m=>!m.bomb)
-  const plan={main,other,safe:protectedRuns}
+  const other=singles.filter(m=>!runs.has(runKey(m)))
+  // A plan may spend a wild to release a card for a second run. Still let
+  // a single tap find the natural version, and keep distinct deck copies.
+  const seenIds=new Set()
+  const choices=[...main,...singles,...protectedRuns].filter(m=>{
+    const key=m.ids.slice().sort((a,b)=>a-b).join(',')
+    if(seenIds.has(key))return false
+    seenIds.add(key)
+    return true
+  }).sort((a,b)=>a.uses-b.uses || Number(a.bomb)-Number(b.bomb) || a.split-b.split)
+  const plan={main,other,safe:protectedRuns,choices}
   planCache.set(layout,{key,plan})
   return plan
 }

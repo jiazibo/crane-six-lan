@@ -200,6 +200,10 @@ function makeServer({voiceEnabled=process.env.TABLE_VOICE==='on'}={}){
   ])
   if(voiceEnabled)routes.set('/capture.js',['text/javascript; charset=utf-8',load('capture.js')])
   for(const file of require('./themes').files)routes.set('/'+file,['image/webp',load(file)])
+  for(const speaker of ['female','male']){
+    const file='calls-'+speaker+'-v1.json'
+    routes.set('/'+file,['application/json; charset=utf-8',load(file)])
+  }
   const server=http.createServer((req,res)=>{
     if(!voiceEnabled)res.setHeader('Permissions-Policy','microphone=()')
     res.setHeader('X-Content-Type-Options','nosniff')
@@ -207,7 +211,8 @@ function makeServer({voiceEnabled=process.env.TABLE_VOICE==='on'}={}){
     res.setHeader('X-Robots-Tag','noindex, nofollow')
     const route=routes.get(req.url.split('?')[0])
     if(!route||!['GET','HEAD'].includes(req.method)){res.writeHead(404);res.end();return}
-    res.setHeader('Cache-Control',route[0].startsWith('image/')?'public, max-age=86400':'no-store')
+    res.setHeader('Cache-Control',route[0].startsWith('application/json')?'public, max-age=31536000, immutable':
+      route[0].startsWith('image/')?'public, max-age=86400':'no-store')
     res.writeHead(200,{'Content-Type':route[0]});res.end(req.method==='GET'?route[1]:undefined)
   })
   const ws=new WebSocketServer({noServer:true,maxPayload:4096,perMessageDeflate:false})
