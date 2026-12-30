@@ -57,17 +57,18 @@ test('竖屏转横屏再转回，手牌、选中组、手动拖动和倒计时�
     const final=cards()[26]
     const group=u.layout.groups.find(ids=>ids.includes(final.arg))
     tap(final);assert.deepEqual([...u.chosen],group?[...group]:[final.arg])
-    tap(final);tap('edit')
+    tap(final);tap('sorting');tap('byRank')
+    const plain=JSON.stringify(u.layout);tap(cards()[0])
     const first=cards()[0]
     point(first);point(cards()[26],'move',43)
     assert(u.drop)
     resize(390,844)
-    assert(u.editing && !u.drop);assert.equal(JSON.stringify(u.layout),layout)
+    assert(!u.drop);assert.equal(JSON.stringify(u.layout),plain)
     canvas.onpointerup()
     resize(844,390,47,21)
     point(cards()[0]);point(cards()[26],'move',43);canvas.onpointerup()
     assert.equal(u.layout.order[26],first.arg)
-    tap('done');resize(390,844)
+    resize(390,844)
     assert.equal(u.layout.order[26],first.arg)
     assert.equal(u.v.game.step,0)
   }finally{game.stop()}
@@ -177,7 +178,7 @@ test('iPhone 竖屏安全区铺满背景，工具栏变化后手牌和开局按�
     assert(lower<=height-bottom && lower>height-bottom-14)
     const touch={clientX:b.left+(hit.x+25)*width/390,clientY:b.top+lower-4}
     canvas.onpointerdown(touch);canvas.onpointerup()
-    assert.deepEqual([...u.chosen],[hit.arg])
+    assert.deepEqual([...u.chosen],[...(u.layout.groups.find(ids=>ids.includes(hit.arg))||[hit.arg])])
     await game.action('clear')
     u.v=R.view(room,'me');events.visualresize()
     const btn=find('start')

@@ -75,7 +75,7 @@ test('服务器拒绝时原选牌、分组和理牌前快照不变',async t=>{
   const {game,u,sent}=await table(t)
   await game.action('arrange')
   u.chosen=[u.layout.order[0]]
-  const original=()=>structuredClone([u.chosen,u.layout,u.beforeArrange,u.v])
+  const original=()=>structuredClone([u.chosen,u.layout,u.undo,u.v])
   const before=original()
   const done=game.action('play')
   assert(u.preview)

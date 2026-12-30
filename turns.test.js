@@ -109,7 +109,7 @@ test('单机时钟独立于网络，理牌不重置，切后台暂停，届时�
     await game.action('practice')
     assert.equal(game.u.seconds,120)
     t.mock.timers.tick(115000)
-    await game.action('edit')
+    await game.action('sorting')
     assert.equal(game.u.seconds,5)
     game.hide();t.mock.timers.tick(30000);game.show()
     assert.equal(game.u.seconds,5)

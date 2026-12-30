@@ -77,7 +77,7 @@ test('三贡横竖屏只允许选择两个并列最大，提示跳过较小贡�
   }
 })
 test('恢复保留手动分组，可跨重连和出牌，不恢复打掉的牌，不跨局',async t=>{
-  const r=room(),cache={}
+  const r=room(),cache={sortPrefs:{deal:false}}
   const open=async()=>{
     const game=create({online:true,read:k=>cache[k],save:(k,v)=>cache[k]=structuredClone(v),call:async()=>({room:R.view(r,'me')})})
     t.after(()=>game.stop());await game.join(r.code)
@@ -85,27 +85,27 @@ test('恢复保留手动分组，可跨重连和出牌，不恢复打掉的牌�
   }
   const game=await open()
   const ids=game.u.layout.order
-  await game.action('edit');game.u.chosen=[ids[0],ids[4]]
-  await game.action('group');await game.action('done')
+  game.u.chosen=[ids[0],ids[4]]
+  await game.action('group')
   const before=structuredClone(game.u.layout)
   assert.equal(before.groups.length,1)
   await game.action('arrange');await game.action('arrange')
   for(const [w,h] of [[708,382],[390,844]]){
     game.setScreen(ctx,h,w)
-    const hit=game.u.hits.find(a=>a.act==='restore')
+    const hit=game.u.hits.find(a=>a.act==='undo')
     assert(hit)
     assert(!game.u.hits.some(a=>a!==hit && a.x<hit.x+hit.w && a.x+a.w>hit.x && a.y<hit.y+hit.h && a.y+a.h>hit.y))
   }
   game.stop()
   R.dispatch(r,'me',{action:'play',rev:r.rev,ids:[ids[2]]})
   const again=await open()
-  await again.action('restore')
+  await again.action('undo')
   assert.deepEqual(again.u.layout.groups,before.groups)
   assert.deepEqual(again.u.layout.order,before.order.filter(c=>c!==ids[2]))
-  assert.equal(cache.arrange_cloud.beforeArrange,null)
+  assert.equal(cache.arrange_cloud.undo.length,1)
   await again.action('arrange')
   R.begin(r,Date.now(),()=>.01);r.rev++
-  again.receive(R.view(r,'me'));assert(!again.u.beforeArrange)
+  again.receive(R.view(r,'me'));assert.equal(again.u.undo.length,0)
 })
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
 test('同步延迟不拦截出牌，旧回复不能解锁重复提交或回退牌局',async t=>{

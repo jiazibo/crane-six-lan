@@ -36,7 +36,7 @@ test('所有花色、级别和顺子范围均使用出牌判定，最多一张�
     assert(m.uses<=1)
   }
 })
-for(const online of [true,false])test((online?'联机':'单机')+'横竖屏找同花顺只改变选牌，轮换、拆组提示和压不住时仍不自动打出',async t=>{
+for(const online of [true,false])test((online?'联机':'单机')+'横竖屏找同花顺只改变选牌，备选、拆组提示和压不住时仍不自动打出',async t=>{
   const room=R.create('me','123456',Date.now())
   R.begin(room,Date.now(),()=>.01)
   const g=room.game
@@ -50,30 +50,34 @@ for(const online of [true,false])test((online?'联机':'单机')+'横竖屏找�
   if(online)await game.join(room.code)
   else await game.action('practice')
   const u=game.u
-  u.layout={order:g.hands[0].slice(),groups:[[5,18,31,44]]}
-  const original=structuredClone([u.v,u.layout,u.beforeArrange])
+  u.layout={order:g.hands[0].slice(),groups:[[5,18,31,44]],auto:true}
+  const original=structuredClone([u.v,u.layout,u.undo])
   for(const [w,h] of [[390,645],[708,382],[940,390]]){
     labels.length=0
     game.setScreen(ctx,h,w)
     const btn=u.hits.find(a=>a.act==='flush')
-    assert(btn && labels.includes('花') && labels.includes('3'))
+    assert(btn && labels.includes('花') && labels.includes('1'))
     const arrange=u.hits.find(a=>a.act==='arrange')
     assert.equal(btn.y,arrange.y)
-    assert.equal(arrange.x-btn.x-btn.w,7)
+    assert.equal(arrange.x-btn.x-btn.w,6)
     assert.equal(u.hits.find(a=>a.act==='hint').w,w===390?80:79)
     for(const a of u.hits.filter(x=>x!==btn))
       assert(a.x+a.w<=btn.x || btn.x+btn.w<=a.x || a.y+a.h<=btn.y || btn.y+btn.h<=a.y,a.act)
-    for(const high of [5,6,7]){
+    for(const [i,high] of [5,6,7].entries()){
       game.down(btn.x+7,btn.y+7);game.up()
+      assert.equal(u.panel,'flowers')
+      if(i)await game.action('alternatives')
+      await game.action('chooseRun',Math.max(0,i-1))
       assert.equal(u.chosen.length,5)
       assert.equal(C.identify(u.chosen,0).high,high)
-      assert.match(u.notice,/出牌会拆组/)
+      assert.match(u.notice,/拆炸/)
       assert.match(u.notice,/压不住/)
-      assert.deepEqual([u.v,u.layout,u.beforeArrange],original)
+      assert.deepEqual([u.v,u.layout,u.undo],original)
+      await game.action('clear')
     }
     await game.action('clear')
   }
-  await game.action('edit')
+  await game.action('sorting')
   assert(!u.hits.some(a=>a.act==='flush'))
   await game.action('flush')
   assert.deepEqual(u.chosen,[])
@@ -89,7 +93,7 @@ test('红心级牌在原花色原位置按天然牌显示，手牌或分组变�
   assert.equal(A.flushes(hand,0,layout)[0].split,1)
   assert.deepEqual(A.flushes(hand.slice(1),0,layout),[])
 })
-test('等候期间可以预选，单个方案再点取消，托管时不可替电脑选牌',async t=>{
+test('等候期间可以预选，单个方案选中后可取消，托管时不可替电脑选牌',async t=>{
   const room=R.create('me','123456',Date.now())
   R.begin(room,Date.now(),()=>.2)
   room.game.hands[0]=[1,2,3,4,5,49]
@@ -101,14 +105,15 @@ test('等候期间可以预选，单个方案再点取消，托管时不可替�
   t.after(()=>game.stop())
   await game.join(room.code)
   await game.action('flush')
+  await game.action('chooseRun',0)
   assert.equal(game.u.chosen.length,5)
-  await game.action('flush')
+  await game.action('clear')
   assert.deepEqual(game.u.chosen,[])
   await game.action('auto')
   await game.action('flush')
   assert.deepEqual(game.u.chosen,[])
 })
-test('花按钮紧邻一键理牌，恢复前后位置稳定，双位数角标与各操作互不遮挡',async t=>{
+test('花按钮紧邻智能理牌，撤销前后位置稳定，独立套数角标与各操作互不遮挡',async t=>{
   const room=R.create('me','123456',Date.now())
   R.begin(room,Date.now(),()=>.01)
   room.game.hands[0]=Array.from({length:13},(_,i)=>i)
@@ -123,20 +128,22 @@ test('花按钮紧邻一键理牌，恢复前后位置稳定，双位数角标�
     game.setScreen(ctx,h,w)
     const get=a=>u.hits.find(b=>b.act===a)
     const first=get('flush')
-    for(const act of ['arrange','restore']){
+    for(const act of ['arrange','undo']){
       labels.length=0
       await game.action(act)
-      assert.equal(!!get('restore'),act==='arrange')
+      assert.equal(!!get('undo'),act==='arrange')
       const flower=get('flush')
       assert.deepEqual(flower,first)
-      assert(labels.some(a=>a.s==='10' && Math.abs(a.x-flower.x-31)<1 && a.y<flower.y+10))
-      const row=['flush','arrange','restore','edit','auto'].map(get).filter(Boolean)
+      assert(labels.some(a=>a.s==='2' && Math.abs(a.x-flower.x-flower.w+7)<1 && a.y<flower.y+10))
+      const row=['flush','arrange','sorting','undo','auto'].map(get).filter(Boolean)
       if(w>390)row.push(get('pass'),get('hint'))
       for(let i=1;i<row.length;i++)assert(row[i-1].x+row[i-1].w<=row[i].x)
       assert(row.at(-1).x+row.at(-1).w<=w)
       const before=structuredClone(u.layout)
       game.down(flower.x+10,flower.y+15);game.up()
-      assert.equal(u.chosen.length,5)
+      assert.equal(u.panel,'flowers')
+      assert.equal(u.chosen.length,0)
+      await game.action('close')
       assert.deepEqual(u.layout,before)
       assert.equal(u.v.game.step,0)
     }

@@ -41,12 +41,12 @@ test('扫码入座，禁用系统弹窗，按钮只发一次开局，1 人补 5 
     assert.equal(el.startGame.hidden,true)
     assert.deepEqual(logs,['开局成功，真人 1 位，电脑 5 位'])
     assert(game.u.dealing)
-    assert(!game.u.hits.some(x=>x.act==='edit'))
+    assert(!game.u.hits.some(x=>x.act==='sorting'))
     await new Promise(resolve=>setTimeout(resolve,R.DEAL_MS+80))
     assert(!game.u.dealing)
-    const hint=game.u.hits.find(x=>x.act==='edit')
+    const hint=game.u.hits.find(x=>x.act==='sorting')
     el.canvas.onpointerdown({clientX:hint.x+5,clientY:hint.y+10})
-    assert(game.u.editing)
+    assert.equal(game.u.panel,'sorting');assert(game.u.layout.auto)
   }finally{game.stop()}
 })
 test('同步期间点击补位不会被吞掉，也不会重复开局',async()=>{

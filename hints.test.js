@@ -45,11 +45,11 @@ test('逢人配跟随原组，未使用的同点散牌不能顶替组内的配�
   assert(list.some(m=>m.kind==='三带二' && [2,13,8,21].every(id=>m.ids.includes(id))))
   assert(!list.some(m=>breaks(groups,m.ids)))
 })
-test('整组炸弹能接时不拆牌，普通整组能接时先留炸弹，不能压过六王炸时没有提示',()=>{
+test('优先拆普通组合接单张，炸弹靠后，普通整组能接时优先，不能压过六王炸时没有提示',()=>{
   const groups=[[1,14,27,40],[5,18],[7,20,33]]
   const bomb=choices(groups,[],top([4]))
-  assert.equal(bomb.length,1)
-  assert.equal(bomb[0].kind,'4张炸弹')
+  assert.equal(bomb[0].kind,'单张')
+  assert.equal(bomb.at(-1).kind,'4张炸弹')
   assert.equal(choices(groups,[],top([4,17]))[0].kind,'对子')
   assert.deepEqual(choices(groups,[],top([52,53,106,107,160,161])),[])
 })
@@ -78,14 +78,13 @@ test('单机和好友房连续提示只循环不拆组方案，重新理牌、�
       assert.equal(key(game.u.chosen),i%2?'9,22':'5,18')
       assert.equal(JSON.stringify(game.u.layout),layout)
     }
-    await game.action('edit')
+    await game.action('sorting')
     await game.action('byRank')
     game.u.chosen=[5,1]
     await game.action('group')
-    await game.action('done')
     await game.action('hint')
     assert.equal(key(game.u.chosen),'9,22')
-    await game.action('edit');await game.action('byRank');await game.action('done')
+    await game.action('sorting');await game.action('byRank')
     await game.action('hint')
     assert.equal(key(game.u.chosen),'5,18')
     assert.equal(r.game.step,0)

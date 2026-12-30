@@ -43,7 +43,7 @@ test('换肤不发请求、不改牌局、分组、倒计时或已选牌，菜�
   const a=u.hits.find(a=>a.act==='card')
   game.down(a.x+2,a.y+35);game.up()
   assert(u.chosen.length)
-  const state=()=>JSON.stringify([u.v,u.layout,u.beforeArrange,u.seconds,u.chosen])
+  const state=()=>JSON.stringify([u.v,u.layout,u.undo,u.seconds,u.chosen])
   const initial=state()
   for(const skin of T.all){
     await game.action('exitMenu')

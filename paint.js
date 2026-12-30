@@ -300,7 +300,9 @@ function paint(ui,ctx,H,image,W=390) {
     else text('等待房主开局',195,H-70,18,gold)
   }
   function hand(own,base,level,readonly=false) {
-    const groups=(preview?preview.layout:ui.layout)?.groups||[]
+    const layout=preview?preview.layout:ui.layout
+    const groups=layout?.groups||[]
+    const locked=new Set(layout?A.lockedGroups(layout):[])
     const palette=['#145f56','#984335','#38567e','#644572','#78541f','#1c556e']
     const width=56
     const index=own.map(id=>groups.findIndex(ids=>ids.includes(id)))
@@ -342,12 +344,18 @@ function paint(ui,ctx,H,image,W=390) {
         x+=gap
       })
       for(const s of strips){
-        const color=palette[s.k%palette.length]
+        const pinned=locked.has(groups[s.k])
+        const color=pinned?'#ffd778':palette[s.k%palette.length]
         const label=groupLabel(groups[s.k],level)
-        const size=Math.min(11,Math.floor((s.w-5)/label.length))
-        if(size>=9){
-          rect(s.x+1,s.y-8,s.w-2,14,5,color,'#fff4d9',.8)
-          text(label,s.x+s.w/2,s.y-1,size,'#fffdf1',700)
+        const size=Math.min(11,Math.floor((s.w-(pinned?17:5))/label.length))
+        if(size>=9 || pinned){
+          rect(s.x+1,s.y-8,s.w-2,14,5,color,pinned?'#925719':'#fff4d9',.8)
+          if(pinned){
+            const px=size>=9?s.x+9:s.x+s.w/2
+            rect(px-2.6,s.y-6,5.2,6,2.5,null,'#633300',1.3)
+            rect(px-4.5,s.y-2,9,6,1.5,'#633300')
+          }
+          if(size>=9)text(label,s.x+s.w/2+(pinned?6:0),s.y-1,size,pinned?'#4f2a00':'#fffdf1',700)
         }else rect(s.x+1,s.y-3,s.w-2,7,3,color,'#fff4d9',.7)
         if(!readonly)hit(s.x,s.y-10,s.w,17,'pickGroup',s.k)
       }
@@ -603,45 +611,118 @@ function paint(ui,ctx,H,image,W=390) {
     rect(15,43,W-30,bottom-48,skin.angular?4:19,null,skin.trim+'68')
   }
   function arrangeButtons(x,y,h){
-    // Keep the finder beside auto-arrange, separate from the play controls.
-    const end=wide?Math.min(W-332,x+308):385
-    const restore=!!ui.beforeArrange
-    if(g.hand.length>=5 && !T.pending(g)){
-      const count=A.flushes(g.hand,g.level,ui.layout).length
-      button(x,y,38,h,'花','flush',count?'plain':'off',null,17)
-      if(count){
-        const w=count>9?20:16
-        rect(x+31-w/2,y-3,w,16,8,'#b52f3c','#fff4dd',1)
-        text(String(count),x+31,y+5.5,11,'#fff',750)
+    const end=wide?Math.min(W-332,x+291):385
+    const gap=6,available=end-x
+    const layout=ui.layout,chosen=ui.chosen
+    const current=layout.groups.find(ids=>ids.length===chosen.length && ids.every(id=>chosen.includes(id)))
+    const locked=current && A.lockedGroups(layout).includes(current)
+    const items=[]
+    function add(name,act,w,type='plain'){items.push({name,act,w,type})}
+    if(!chosen.length){
+      if(g.hand.length>=5)add('花','flush',38)
+      add('智能理牌','arrange',74)
+      add('设置','sorting',44)
+    }else{
+      if(current){
+        add('拆组','ungroup',51)
+        add(locked?'解锁':'锁定','lock',51,locked?'plain':'gold')
+      }else if(chosen.length>=2){
+        const merge=layout.groups.some(ids=>ids.every(id=>chosen.includes(id)))
+        add(merge?'合并':'成组','group',71,'gold')
       }
-      x+=45
+      add(chosen.length===1?'取消选牌':'取消','clear',chosen.length===1?81:50)
     }
-    const gap=5,autoWidth=40
-    const restoreWidth=restore?42:0
-    const w=Math.min(90,Math.floor((end-x-autoWidth-2*gap-(restore?restoreWidth+gap:0))/2))
-    const size=w<70?13:14
-    button(x,y,w,h,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,size)
-    x+=w+gap
-    if(restore){
-      button(x,y,restoreWidth,h,'恢复','restore','gold',null,14)
-      x+=restoreWidth+gap
+    add('撤销','undo',44,ui.undo?.length?'plain':'off')
+    add('托管','auto',40)
+    const factor=Math.min(1,(available-gap*(items.length-1))/items.reduce((n,i)=>n+i.w,0))
+    for(const {name,act,w,type} of items){
+      const width=Math.floor(w*factor)
+      if(act==='auto')link(name,x+width/2,y+h/2,act,muted,width)
+      else button(x,y,width,h,name,act,type,null,act==='flush'?17:width<48?13:14)
+      if(act==='flush' && ui.prefs?.badge!==false){
+        const count=A.flushPlan(layout,g.level).main.length
+        if(count){
+          rect(x+width-15,y-3,16,16,8,'#b52f3c','#fff4dd',1)
+          text(count,x+width-7,y+5.5,11,'#fff',750)
+        }
+      }
+      x+=width+gap
     }
-    button(x,y,w,h,'手动理牌','edit','plain',null,size)
-    link('托管',x+w+gap+autoWidth/2,y+h/2,'auto',muted,autoWidth)
+  }
+  function toolSheet(title,h){
+    ui.hits=[]
+    rect(0,0,W,H,0,'#06131ed1')
+    hit(0,0,W,H,'dismissTools')
+    const x=mid-180,y=Math.max(6,Math.min((H-h)/2,(wide?H-92:portraitBase-16)-h))
+    rect(x,y,360,h,18,skin.surface,skin.trim,1.5)
+    hit(x,y,360,h,'sheet')
+    text(title,x+16,y+25,19,cream,700,'left',true)
+    link('关闭',x+324,y+25,'close',gold,58)
+    return {x,y}
+  }
+  function sortingSheet(){
+    const {x,y}=toolSheet('理牌偏好',338)
+    const prefs=ui.prefs
+    const descriptions=['兼顾炸弹和手数','先用配牌补炸','尝试减少出牌次数','配牌单独留在手里']
+    Object.entries(A.modes).forEach(([key,name],i)=>{
+      const a=x+14+i%2*170,b=y+48+Math.floor(i/2)*55,active=key===prefs.mode
+      rect(a,b,162,49,10,active?skin.button:skin.panel,active?gold:skin.trim+'66',active?2:1)
+      text((active?'✓  ':'')+name,a+81,b+15,15,active?'#ffffff':cream,700)
+      text(descriptions[i],a+81,b+34,12,active?'#ffffff':muted)
+      hit(a,b,162,49,'mode',key)
+    })
+    ;[['deal','发牌、贡还结束后自动理牌'],['badge','显示可同时组成的同花顺套数'],['lock','手动成组时自动锁定']].forEach(([key,label],i)=>{
+      const b=y+175+i*35,on=prefs[key]
+      text(label,x+18,b,14,cream,550,'left')
+      rect(x+298,b-11,43,22,11,on?'#13805f':'#727b83')
+      rect(x+(on?321:301),b-8,16,16,8,'#fff')
+      hit(x+14,b-16,332,32,'preference',key)
+    })
+    line(y+265,x+14,x+346)
+    button(x+14,y+279,134,43,'按点数重排','byRank','plain',null,15)
+    button(x+158,y+279,188,43,'按此偏好理牌','arrange','gold',null,15)
+  }
+  function flowerSheet(){
+    const plan=A.flushPlan(ui.layout,g.level),main=ui.safeRuns?plan.safe:plan.main,other=plan.other
+    const list=ui.alt?other:main
+    const pages=Math.ceil(list.length/3),page=ui.page
+    const h=148+Math.min(3,list.length)*47+(pages>1?34:0)
+    const {x,y}=toolSheet('同花顺 · '+(ui.safeRuns?'保炸 ':'最多 ')+main.length+' 套',h)
+    if(!ui.alt && plan.main.some(m=>m.bomb) && plan.safe.length)
+      button(x+193,y+10,90,30,ui.safeRuns?'看全部':'保炸 '+plan.safe.length+' 套','safeRuns','plain',null,13)
+    text(ui.alt?'备选方案可能共用手牌，点一套选中':'以下各套可同时成组，已排除锁定牌',x+16,y+54,13,muted,500,'left')
+    list.slice(page*3,page*3+3).forEach((m,i)=>{
+      const b=y+71+i*47
+      rect(x+14,b,332,42,9,skin.panel,skin.trim+'84')
+      const suit=C.suits[m.suit],red=m.suit===1||m.suit===3
+      for(let j=0;j<5;j++){
+        const a=x+21+j*32,rank=C.faces[(m.high+9+j)%13]
+        const wild=m.uses && C.wild(m.ids[4-j],g.level)
+        rect(a,b+5,29,32,4,wild?'#ffe09b':'#fffdfa',wild?'#bd792e':'#c6bca9')
+        text(rank,a+14.5,b+15,15,red?'#b3142a':'#132335',700)
+        text(wild?'配':suit,a+14.5,b+28,11,wild?'#7e4200':red?'#b3142a':'#132335',700)
+      }
+      const note=[m.uses?'配'+C.faces[(m.high+13-m.ids.findIndex(id=>C.wild(id,g.level)))%13]:'天然',
+        m.bomb?'拆炸':m.split?'拆组':''].filter(Boolean).join(' · ')
+      text(note,x+228,b+21,13,m.bomb||m.split?gold:cream,600)
+      text('选中 ›',x+314,b+21,14,cream,650)
+      hit(x+14,b,332,42,'chooseRun',page*3+i)
+    })
+    if(pages>1){
+      const b=y+h-99
+      button(x+16,b,88,30,'上一页','flowerPage',page?'plain':'off',-1,13)
+      text((page+1)+' / '+pages,mid,b+15,14,cream)
+      button(x+256,b,88,30,'下一页','flowerPage',page+1<pages?'plain':'off',1,13)
+    }
+    const b=y+h-57
+    if(other.length && !ui.safeRuns)button(x+14,b,140,42,ui.alt?'返回推荐':'其他方案 '+other.length,'alternatives','plain',null,14)
+    if(!ui.alt)button(x+(other.length && !ui.safeRuns?163:14),b,other.length && !ui.safeRuns?183:332,42,
+      main.some(m=>m.bomb)?'全部成组（拆炸）':'全部成组并锁定','groupRuns','gold',null,15)
+    else text('点一行选牌，不会出牌',x+254,b+21,13,muted)
   }
   function wideActions(mine,pending,online){
     const y=H-156,h=37
     showMyInfo(57,y+19)
-    if(ui.editing){
-      const grouped=ui.layout.groups.some(ids=>ids.some(id=>ui.chosen.includes(id)))
-      button(109,y,80,h,'成组','group',ui.chosen.length>=2?'gold':'off',null,15)
-      button(197,y,80,h,'拆组','ungroup',grouped?'plain':'off',null,15)
-      button(285,y,80,h,'撤销','undo',ui.undo.length?'plain':'off',null,15)
-      button(373,y,90,h,'按点数','byRank','plain',null,15)
-      text(ui.drop?'松手移至金线':ui.chosen.length?'已选 '+ui.chosen.length+' 张':'拖动可换位',(463+W-116)/2,y+19,13,muted)
-      button(W-116,y,101,h,'完成','done','gold')
-      return
-    }
     const arrange=ui.layout && !ui.fast && g.hand.length>1
     if(arrange)arrangeButtons(109,y,h)
     else link(ui.fast?'取消托管':'托管',161,y+19,'auto',ui.fast?gold:muted,88)
@@ -652,7 +733,7 @@ function paint(ui,ctx,H,image,W=390) {
       button(W-324,y,79,h,'过牌','pass',g.top?'plain':'off')
       button(W-236,y,79,h,'提示','hint')
       playButton(W-148,y,133,h)
-    }else if(ui.chosen.length)link('取消选牌',W-81,y+19,'clear',gold,100)
+    }else if(ui.chosen.length)text('已选 '+ui.chosen.length+' 张',W-81,y+19,14,gold)
     else if(!online)link(ui.speed?'恢复常速':'加快节奏',W-81,y+19,'speed',muted,110)
   }
   function position(i){
@@ -857,12 +938,7 @@ function paint(ui,ctx,H,image,W=390) {
     const canArrange=ui.layout && !ui.fast && g.hand.length>1
     if(canArrange) {
       showMyInfo(64,base-38)
-      if(ui.editing) {
-        text(ui.drop?'松手移到金线处':ui.chosen.length?'已选 '+ui.chosen.length+' 张 · 可拖动':'点选成组，拖动换位',205,base-39,14,cream,550)
-        button(289,base-57,87,34,'完成','done','gold',null,15)
-      }else{
-        arrangeButtons(116,base-57,34)
-      }
+      arrangeButtons(116,base-57,34)
     }else{
       if(g.top?.seat===me)showMyInfo(64,base-38)
       else{
@@ -875,20 +951,14 @@ function paint(ui,ctx,H,image,W=390) {
     hand(ui.layout?ui.layout.order:g.hand,base,g.level)
     if(!g.hand.length) text('已出完手牌  ·  等待结算',195,base+70,16,muted)
     const y=base-147
-    if(ui.editing) {
-      const grouped=ui.layout.groups.some(ids=>ids.some(id=>ui.chosen.includes(id)))
-      button(23,y,78,41,'成组','group',ui.chosen.length>=2?'gold':'off',null,15)
-      button(110,y,78,41,'拆组','ungroup',grouped?'plain':'off',null,15)
-      button(197,y,78,41,'撤销','undo',ui.undo.length?'plain':'off',null,15)
-      button(284,y,83,41,'按点数','byRank','plain',null,15)
-    }else if(pending && mine && !ui.fast) {
+    if(pending && mine && !ui.fast) {
       button(44,y,104,43,'推荐','hint')
       button(158,y,188,43,t.phase==='choose'?'确认选贡':'确认还贡','play',ui.chosen.length?'gold':'off')
     } else if(mine && !ui.fast) {
       button(31,y,80,43,'过牌','pass',g.top?'plain':'off')
       button(120,y,80,43,'提示','hint')
       playButton(209,y,150,43)
-    } else if(ui.chosen.length) link('取消选牌',195,y+20,'clear')
+    } else if(ui.chosen.length) text('已选 '+ui.chosen.length+' 张',195,y+20,14,gold)
     else if(!online)link(ui.speed?'恢复常速':'加快节奏',195,y+20,'speed',muted,110)
   }
   function result() {
@@ -1036,6 +1106,8 @@ function paint(ui,ctx,H,image,W=390) {
   else if(v.state==='finished' && !ui.motion)result()
   else if(ui.dealing)dealAnimation()
   else table()
+  if(ui.panel==='sorting' && ui.layout)return sortingSheet()
+  if(ui.panel==='flowers' && ui.layout)return flowerSheet()
   if(ui.panel==='rules')panel('玩法规则',ui.rules)
   if(ui.panel==='score')panel('计分与升级',ui.scoring)
   if(v && (ui.panel==='exit'||ui.panel==='confirmExit'))exitPanel()

@@ -19,8 +19,8 @@ const rules=[
   '每人首次 120 秒，之后 60 秒，超时代出。',
   '过牌算一次，选贡还贡各 60 秒，另计。',
   '点组内任一张选整组，长按单选，横滑多选。',
-  '再点取消，点出牌确认。提示优先不拆组。',
-  '手动理牌可拖动，选多张点成组，点完成退出。'
+  '点成组自动锁定，拖标签或已选牌可换位。',
+  '花可选同花顺。长按智能理牌可设置偏好。'
 ]
 const scoring=[
   '第 1 至 6 名依次得 5、4、3、3、1、0 分。',
@@ -39,7 +39,10 @@ const scoring=[
 ]
 function create(platform) {
   const u={theme:Themes.get(platform.read('theme')).id,rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
-    preview:null,latency:null,starting:false,beforeArrange:null,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
+    preview:null,latency:null,starting:false,layout:null,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
+  const prefs=platform.read('sortPrefs')||{}
+  u.prefs={deal:prefs.deal!==false,badge:prefs.badge!==false,lock:prefs.lock!==false,
+    mode:Object.hasOwn(A.modes,prefs.mode)?prefs.mode:'balanced'}
   let screen,appearance,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
   let requestId=0,failures=0,recovering=false,unconfirmed=null
   let busyAction='',waitingStart=null,waitingExit=null
@@ -156,28 +159,40 @@ function create(platform) {
   function layoutKey(v) {
     return [u.mode,v.code,v.round,v.me,v.game.level,v.dealId||0].join('/')
   }
-  function saveLayout(){
-    platform.save('arrange_'+u.mode,{key:layoutKey(u.v),layout:u.layout,beforeArrange:u.beforeArrange})
+  function saveLayout(v=u.v){
+    platform.save('arrange_'+u.mode,{key:layoutKey(v),layout:u.layout,undo:u.undo})
+  }
+  function closeTools(){
+    if(['sorting','flowers'].includes(u.panel))u.panel=''
+    endGesture()
   }
   function updateLayout(v,old){
     const g=v.game
-    if(!g || v.state!=='playing' || !g.hand.length || T.pending(g)){
-      u.editing=false;u.drop=null;u.layout=null;u.beforeArrange=null;u.undo=[]
+    if(!g || v.spectator || v.state!=='playing' || !g.hand.length || T.pending(g)){
+      closeTools();u.layout=null;u.undo=[]
       return
     }
     const same=old && old.game && old.state==='playing' && u.layout && layoutKey(old)===layoutKey(v)
-    if(!same){
-      const prior=platform.read('arrange_'+u.mode)
-      const cached=prior && prior.key===layoutKey(v) && prior.layout
-      const valid=cached && Array.isArray(cached.order) && g.hand.every(c=>cached.order.includes(c))
-      u.layout=valid?A.reconcile(cached,g.hand,g.level):A.plain(g.hand,g.level)
-      u.beforeArrange=valid && prior.beforeArrange?A.reconcile(prior.beforeArrange,g.hand,g.level):null
-      u.undo=[];u.editing=false;u.drop=null
-    }else if(g.hand.length!==u.layout.order.length || g.hand.some(id=>!u.layout.order.includes(id))){
-      u.layout=A.reconcile(u.layout,g.hand,g.level)
-      if(u.beforeArrange)u.beforeArrange=A.reconcile(u.beforeArrange,g.hand,g.level)
-      u.undo=[];clear();u.editing=false
+    if(same && g.hand.length===u.layout.order.length && g.hand.every(id=>u.layout.order.includes(id)))return
+    closeTools();clear()
+    const prior=same?u:platform.read('arrange_'+u.mode)
+    const cached=(same || prior?.key===layoutKey(v)) && prior.layout
+    const valid=cached && Array.isArray(cached.order) && g.hand.every(c=>cached.order.includes(c))
+    u.layout=valid?A.reconcile(cached,g.hand,g.level):A.plain(g.hand,g.level)
+    const history=valid?(Array.isArray(prior.undo)?prior.undo:prior.beforeArrange?[prior.beforeArrange]:[]):[]
+    u.undo=[]
+    let last=JSON.stringify(u.layout)
+    for(const entry of history.slice(-20).reverse()){
+      const snapshot=A.reconcile(entry,g.hand,g.level)
+      const key=JSON.stringify(snapshot)
+      if(key!==last)u.undo.unshift(snapshot)
+      last=key
     }
+    if(!valid && u.prefs.deal && g.hand.length===27){
+      u.undo.push(u.layout)
+      u.layout=A.arrangeRemaining(u.layout,g.level,true,u.prefs.mode)
+    }
+    saveLayout(v)
   }
   function changeLayout(layout){
     if(JSON.stringify(layout)!==JSON.stringify(u.layout)){
@@ -186,50 +201,101 @@ function create(platform) {
     }
     clear()
   }
+  function arrange(){
+    const level=u.v.game.level
+    const next=A.arrangeRemaining(u.layout,level,true,u.prefs.mode)
+    if(next===u.layout)return toast('已保留锁定组，剩余不足两张')
+    changeLayout(next)
+    const {turns,singles,bombs}=A.summary(next,level)
+    const flowers=next.groups.filter(ids=>C.identify(ids,level)?.kind==='同花顺').length
+    toast(turns+'手 · '+(bombs-flowers)+'炸 · '+flowers+'同花顺 · '+singles+'单 · 锁定'+A.lockedGroups(next).length+'组')
+  }
+  function flowerAction(act,arg){
+    const g=u.v.game
+    const plan=A.flushPlan(u.layout,g.level)
+    const main=u.safeRuns?plan.safe:plan.main,other=plan.other
+    if(act==='flush'){
+      if(!plan.main.length)return toast('未锁定的牌里没有同花顺')
+      u.panel='flowers';u.safeRuns=false;u.alt=false;u.page=0;u.notice=''
+      return render()
+    }
+    if(u.panel!=='flowers')return
+    const list=u.alt?other:main
+    if(act==='safeRuns'){
+      u.safeRuns=!u.safeRuns;u.page=0;u.alt=false
+    }else if(act==='alternatives'){
+      u.alt=!u.alt;u.page=0
+    }else if(act==='flowerPage'){
+      u.page=Math.min(Math.max(0,u.page+arg),Math.ceil(list.length/3)-1)
+    }else if(act==='chooseRun'){
+      const m=list[arg]
+      if(!m)return
+      closeTools();clear();u.chosen=m.ids.slice()
+      const blocked=g.turn===u.v.me && g.top && !C.identify(m.ids,g.level,g.top)
+      return toast(m.label+(m.bomb?' · 会拆炸弹':m.split?' · 会拆组':'')+(blocked?' · 压不住':''))
+    }else if(act==='groupRuns' && main.length){
+      let next=u.layout
+      for(const m of main){
+        const slot=next.order.findIndex(id=>m.ids.includes(id))
+        next=A.move(next,m.ids,slot,true,true,g.level)
+        // Display the chosen run in sequence, including the wild's actual slot.
+        const group=next.groups.find(ids=>ids.includes(m.ids[0]))
+        const order=next.order.slice()
+        order.splice(order.indexOf(group[0]),5,...m.ids)
+        next=A.reconcile({...next,order},order,g.level)
+      }
+      closeTools();changeLayout(A.keepRows(next))
+      return toast('已锁定 '+main.length+' 套同花顺 · 可撤销')
+    }
+    render()
+  }
   function editAction(act,arg){
-    if(!u.layout || u.fast)return
+    if(!u.layout || u.fast || u.dealing || u.preview || u.v.game.partner)return
+    if(u.panel==='flowers' && !['safeRuns','alternatives','flowerPage','chooseRun','groupRuns'].includes(act))return
+    if(u.panel && !['sorting','flowers'].includes(u.panel))return
     const g=u.v.game
     switch(act){
-      case 'restore':
-        if(u.beforeArrange){
-          const snapshot=u.beforeArrange
-          u.beforeArrange=null
-          changeLayout(A.reconcile(snapshot,g.hand,g.level))
-          saveLayout()
-          toast('已恢复理牌前的顺序和分组')
-        }
-        return
-      case 'arrange':{
-        if(!u.beforeArrange || !u.layout.auto)u.beforeArrange=u.layout
-        const reserve=u.layout.pairedWild
-        changeLayout(A.automatic(g.hand,g.level,!reserve))
-        const {turns,singles,bombs}=A.summary(u.layout,g.level)
-        toast('共 '+turns+' 手 · '+bombs+' 炸 · '+singles+' 单 · '+(reserve?'已留逢人配':'点牌选组，长按单选'))
-        return
-      }
-      case 'edit':
-        u.editing=true;endGesture();break
-      case 'done':
-        u.editing=false;clear();break
+      case 'sorting':
+        u.panel='sorting';u.notice='';break
+      case 'preference':
+        if(u.panel!=='sorting' || !['deal','badge','lock'].includes(arg))return
+        u.prefs[arg]=!u.prefs[arg]
+        platform.save('sortPrefs',u.prefs);break
+      case 'mode':
+        if(u.panel!=='sorting' || !Object.hasOwn(A.modes,arg))return
+        u.prefs.mode=arg;platform.save('sortPrefs',u.prefs);break
+      case 'arrange':
+        closeTools();return arrange()
       case 'byRank':
-        changeLayout(A.plain(g.hand,g.level));break
+        closeTools();changeLayout(A.plain(g.hand,g.level));return toast('已按点数重排 · 可撤销')
       case 'undo':
-        if(u.undo.length){u.layout=u.undo.pop();saveLayout();clear()}
+        if(u.undo.length){
+          u.layout=u.undo.pop();saveLayout();clear()
+          return toast('已撤销上一步 · 还可撤销 '+u.undo.length+' 步')
+        }
         break
+      case 'lock':{
+        const group=u.layout.groups.find(ids=>ids.length===u.chosen.length && ids.every(id=>u.chosen.includes(id)))
+        if(!group)return
+        const lock=!A.lockedGroups(u.layout).includes(group)
+        changeLayout(A.setLock(u.layout,group,lock))
+        return toast(lock?'已锁定，智能理牌会保留这组':'已解锁，下次理牌可重新组合')
+      }
       case 'group':
         if(u.chosen.length>=2){
           const first=u.layout.order.findIndex(id=>u.chosen.includes(id))
-          changeLayout(A.move(u.layout,u.chosen,first,true))
+          changeLayout(A.move(u.layout,u.chosen,first,true,u.prefs.lock,g.level))
+          return toast(u.prefs.lock?'已成组并锁定':'已成组')
         }
         break
       case 'ungroup':
         changeLayout(A.ungroup(u.layout,u.chosen));break
       case 'pickGroup':{
         const ids=u.layout.groups[arg]
-        if(!ids)return
-        toggleGroup(ids)
+        if(ids)toggleGroup(ids)
         break
       }
+      default:return flowerAction(act,arg)
     }
     render()
   }
@@ -304,7 +370,7 @@ function create(platform) {
     u.preview=null;u.latency=null;u.watchers=0;u.signals=null;u.disconnected=false;unconfirmed=null;recovering=false;failures=0
     stopDrawing();u.motion=null;u.dealing=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
-    u.editing=false;u.undo=[];u.layout=null;u.beforeArrange=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice=''
+    u.undo=[];u.layout=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice=''
     updatePrompt(Date.now());render()
   }
   function stopWatching(){
@@ -445,7 +511,7 @@ function create(platform) {
     } else if(v.state==='playing') {
       const timed=g.turn===v.me && !u.fast
       if(timed && Date.now()<deadline){schedule(deadline-Date.now());return}
-      if(!timed && (u.panel || gesture)){schedule(350);return}
+      if(!timed && ((u.panel && !['flowers','sorting'].includes(u.panel)) || gesture)){schedule(350);return}
       R.move(u.saved,R.bot(u.saved.game),Date.now());localUpdate()
     }
   }
@@ -466,20 +532,6 @@ function create(platform) {
       R.move(u.saved,ids,Date.now());localUpdate()
     } catch(e) {toast(e.message)}
   }
-  function findFlush(g){
-    if(!g || u.v.state!=='playing' || !u.layout || u.fast || u.editing || u.panel ||
-       u.preview || u.dealing || g.done || g.partner || T.pending(g))return
-    const list=A.flushes(g.hand,g.level,u.layout)
-    if(!list.length)return toast('当前没有同花顺')
-    const current=list.findIndex(m=>u.chosen.length===5 && m.ids.every(id=>u.chosen.includes(id)))
-    if(current===0 && list.length===1){clear();u.notice='';render();return}
-    const i=(current+1)%list.length,m=list[i]
-    clear()
-    u.chosen=m.ids.slice()
-    const warning=m.split?' · 出牌会拆组':''
-    const blocked=g.turn===u.v.me && g.top && !C.identify(m.ids,g.level,g.top)
-    toast((i+1)+'/'+list.length+'  '+m.label+warning+(blocked?' · 压不住':''))
-  }
   function hint(g) {
     if(T.pending(g)) {
       const t=g.tribute
@@ -489,6 +541,9 @@ function create(platform) {
       const choices=A.hints(g.hand,g.level,g.top,u.layout)
       if(!choices.length) {u.chosen=[];toast('没有更大的牌，可以过牌');return}
       u.chosen=choices[hintIndex++%choices.length].ids
+      if(A.lockedGroups(u.layout).some(group=>group.some(c=>u.chosen.includes(c)) && !group.every(c=>u.chosen.includes(c))))
+        toast('此提示会拆开锁定组')
+      else u.notice=''
     }
   }
   function join(code) {
@@ -499,6 +554,7 @@ function create(platform) {
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
     if(u.preview && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage','themes','chooseTheme'].includes(act))return
+    if(['sorting','flowers'].includes(u.panel) && ['auto','play','pass','hint'].includes(act))return
     if(u.panel==='themes'){
       if(act==='chooseTheme'){
         if(!Themes.all.some(t=>t.id===arg))return
@@ -515,8 +571,8 @@ function create(platform) {
       if(!['rules','score','log','logPage','close'].includes(act))return
     }
     if(u.dealing && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage'].includes(act))return
-    if(['arrange','restore','edit','done','byRank','undo','group','ungroup','pickGroup'].includes(act))return editAction(act,arg)
-    if(u.editing && ['play','pass','hint','auto'].includes(act))return
+    if(['arrange','sorting','mode','preference','lock','byRank','undo','group','ungroup','pickGroup',
+        'flush','safeRuns','alternatives','flowerPage','chooseRun','groupRuns'].includes(act))return editAction(act,arg)
     switch(act) {
       case 'create':if(await platform.create())return cloud('create');return
       case 'seat':return cloud('seat',{seat:arg})
@@ -565,9 +621,8 @@ function create(platform) {
       case 'pass':return submit([])
       case 'play':if(u.chosen.length)return submit(u.chosen.slice());return
       case 'offer':u.chosen=[arg];break
-      case 'flush':return findFlush(g)
       case 'hint':hint(g);break
-      case 'clear':clear();break
+      case 'clear':clear();u.notice='';break
       case 'speed':u.speed=!u.speed;schedule(100);break
       case 'auto':u.fast=!u.fast;clear();stopDrawing();refresh();schedule(200);return
       case 'rules':case 'score':u.panel=act;break
@@ -577,7 +632,7 @@ function create(platform) {
         else if(arg==='first')u.logOffset=g.history.length
         else u.logOffset=Math.round(u.logOffset)+arg*u.logMetrics.rows
         break
-      case 'close':u.panel='';u.intent=null;break
+      case 'dismissTools':case 'close':u.panel='';u.intent=null;break
     }
     render()
   }
@@ -608,56 +663,69 @@ function create(platform) {
   }
   function down(x,y) {
     const a=at(x,y)
-    if(!a || (u.preview && a.act==='card'))return
+    if(!a || u.preview && a.act==='card')return
     if(a.act==='logList'){gesture={log:true,y};return}
-    if(a.act!=='card')return action(a.act,a.arg)
-    const t=gesture={start:a.arg,prev:u.chosen.slice(),remove:u.chosen.includes(a.arg),x,y,editing:u.editing}
-    if(t.editing)return
-    const group=u.layout && u.layout.groups.find(ids=>ids.includes(a.arg))
+    if(a.act==='arrange' && !u.panel){
+      const t=gesture={sort:true,x,y}
+      t.hold=setTimeout(()=>{
+        if(gesture===t){endGesture();action('sorting')}
+      },480)
+      return
+    }
+    if(a.act!=='card' && a.act!=='pickGroup')return action(a.act,a.arg)
+    if(u.fast || u.panel || u.preview)return
+    const label=a.act==='pickGroup',group=label?u.layout.groups[a.arg]:u.layout?.groups.find(ids=>ids.includes(a.arg))
+    u.notice=''
+    const t=gesture={start:label?group[0]:a.arg,prev:u.chosen.slice(),remove:u.chosen.includes(a.arg),x,y,label}
+    if(label)t.moveIds=group
+    else if(t.remove && u.layout)t.moveIds=t.prev
     if(!group || T.pending(u.v.game))return select(a.arg)
-    // Preview a whole group immediately. A hold or swipe instead starts from
-    // the selection as it was before touching the group.
     toggleGroup(group)
     t.groupTap=true
-    t.hold=setTimeout(()=>{
-      if(gesture===t && !t.moving)select(t.start)
+    if(!label)t.hold=setTimeout(()=>{
+      if(gesture===t && !t.moving){select(t.start);t.moveIds=null}
     },450)
     render()
   }
   function drag(x,y) {
-    if(!gesture)return
-    if(gesture.log){
-      const delta=gesture.y-y
-      gesture.y=y
+    const t=gesture
+    if(!t)return
+    if(t.log){
+      const delta=t.y-y;t.y=y
       return scrollLog(delta)
     }
-    if(gesture.editing){
-      if(!u.editing || (!gesture.moving && Math.hypot(x-gesture.x,y-gesture.y)<7))return
-      gesture.moving=true
-      u.chosen=gesture.remove?gesture.prev.slice():[gesture.start]
+    if(!t.moving && Math.hypot(x-t.x,y-t.y)<7)return
+    if(t.sort){endGesture();return}
+    if(t.moveIds){
+      clearTimeout(t.hold)
+      t.moving=true;u.chosen=t.moveIds.slice()
       u.drop=A.dropSlot(u.hits,x,y)
-      render()
-    }else{
-      const a=at(x,y)
-      if(!a || a.act!=='card')return
-      if(gesture.groupTap && !gesture.moving){
-        if(a.arg===gesture.start || Math.hypot(x-gesture.x,y-gesture.y)<7)return
-        clearTimeout(gesture.hold)
-        gesture.moving=true
+      if(u.drop){
+        // Snap drops to group edges so moving unrelated cards cannot split a set.
+        const group=u.layout.groups.find(ids=>ids.includes(u.layout.order[u.drop.slot]) && ids.includes(u.layout.order[u.drop.slot-1]))
+        if(group){
+          const start=u.layout.order.indexOf(group[0])
+          const right=u.drop.slot-start>=group.length/2
+          u.drop.slot=right?start+group.length:start
+          const h=u.hits.find(h=>h.act==='card' && h.arg===(right?group.at(-1):group[0]))
+          u.drop.x=h.x+(right?h.visible:0);u.drop.y=h.row
+        }
       }
-      select(a.arg)
+      return render()
     }
+    const a=at(x,y)
+    if(!a || a.act!=='card')return
+    if(t.groupTap && !t.moving && a.arg===t.start)return
+    clearTimeout(t.hold);t.moving=true
+    select(a.arg)
   }
   function up(cancel=false){
     const t=gesture
     if(!t)return
+    if(t.sort){endGesture();if(!cancel)return action('arrange');return}
     if(t.log){endGesture();return}
-    if(cancel)u.chosen=t.prev
-    else if(t.editing && u.editing){
-      if(t.moving && !u.drop)u.chosen=t.prev
-      else if(t.moving)changeLayout(A.move(u.layout,u.chosen,u.drop.slot))
-      else select(t.start)
-    }
+    if(cancel || t.moving && t.moveIds && !u.drop)u.chosen=t.prev
+    else if(t.moving && t.moveIds)changeLayout(A.move(u.layout,t.moveIds,u.drop.slot,false,false,u.v.game.level))
     endGesture();render()
   }
   return {u,render,down,drag,scrollLog,receive(v){
@@ -671,7 +739,7 @@ function create(platform) {
     },up:()=>up(),cancel:()=>up(true),action,join,
     setScreen(ctx,H,W=390){
       if(gesture && (screen.W!==W || screen.H!==H)){
-        if(gesture.editing)u.chosen=gesture.prev
+        if(gesture.prev)u.chosen=gesture.prev
         endGesture()
       }
       screen={ctx,H,W};u.width=W;render()

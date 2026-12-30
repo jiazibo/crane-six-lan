@@ -7,7 +7,7 @@ function fixture(){
   let seed=35235
   R.begin(saved,0,()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296))
   saved.game.turn=0
-  const store={local:saved}
+  const store={local:saved,sortPrefs:{deal:false}}
   const platform={online:false,read:k=>store[k],save:(k,v)=>{store[k]=JSON.parse(JSON.stringify(v))}}
   const ctx=new Proxy({createLinearGradient(){return {addColorStop(){}}}},{get:(o,k)=>o[k]||(()=>{})})
   const game=create(platform)
@@ -52,13 +52,12 @@ test('13 个级别、六个座位、随机余牌，理牌不重不漏，自动�
     }
   }
 })
-test('手动选组、拆组、撤销、按点数还原、完成和单机恢复都不改变牌局',async()=>{
+test('手动选组、拆组、撤销、按点数还原和单机恢复都不改变牌局',async()=>{
   const {game:g,platform,saved}=fixture()
   try {
     await g.action('practice')
     const initial=JSON.stringify(saved)
-    tap(g,'edit')
-    assert(!g.u.hits.some(h=>h.act==='play'||h.act==='pass'))
+    assert(g.u.hits.some(h=>h.act==='hint'))
     const cards=[0,7,22].map(i=>hand(g)[i].arg)
     for(const i of [0,7,22])clickCard(g,i)
     tap(g,'group')
@@ -67,10 +66,10 @@ test('手动选组、拆组、撤销、按点数还原、完成和单机恢复�
     assert.deepEqual(g.u.chosen,cards)
     tap(g,'ungroup')
     assert.deepEqual(g.u.layout.groups,[])
-    tap(g,'undo');tap(g,'byRank')
+    tap(g,'undo');tap(g,'sorting');tap(g,'byRank')
     assert.deepEqual(g.u.layout.order,saved.game.hands[0])
-    tap(g,'undo');tap(g,'done')
-    assert(!g.u.editing)
+    tap(g,'undo')
+    assert(!g.u.hits.some(h=>h.act==='edit'))
     assert.equal(JSON.stringify(saved),initial)
     const resumed=create(platform)
     try {await resumed.action('practice');assert.deepEqual(resumed.u.layout,g.u.layout)}
@@ -80,24 +79,24 @@ test('手动选组、拆组、撤销、按点数还原、完成和单机恢复�
 test('单张拖到最后、跨行多张拖动、取消拖动及按新顺序滑选',async()=>{
   const {game:g}=fixture()
   try {
-    await g.action('practice');tap(g,'edit')
+    await g.action('practice')
     const order=g.u.layout.order.slice()
     const drag=(cancel=false)=>{
       const cards=hand(g),first=cards[0],last=cards[26]
       g.down(first.x+8,first.y+25);g.drag(last.x+last.w-3,last.y+23)
       if(cancel)g.cancel();else g.up()
     }
-    drag(true);assert.deepEqual(g.u.layout.order,order)
+    clickCard(g,0);drag(true);assert.deepEqual(g.u.layout.order,order)
     drag();assert.equal(g.u.layout.order[26],order[0])
     clickCard(g,0);clickCard(g,3);drag()
     assert.deepEqual(g.u.layout.order.slice(-2),[order[1],order[4]])
-    tap(g,'done')
+
     const cards=hand(g)
     g.down(cards[0].x+4,cards[0].y+22);g.drag(cards[3].x+4,cards[3].y+22);g.up()
     assert.deepEqual(g.u.chosen,g.u.layout.order.slice(0,4))
   }finally{g.stop()}
 })
-test('色条选组真实出牌，余牌保留顺序，选择与撤销记录随出牌清理',async()=>{
+test('色条选组真实出牌，余牌保留顺序，撤销记录不复活打掉的牌',async()=>{
   const {game:g}=fixture()
   try {
     await g.action('practice');tap(g,'arrange')
@@ -107,7 +106,7 @@ test('色条选组真实出牌，余牌保留顺序，选择与撤销记录随�
     tap(g,'pickGroup');assert.deepEqual(g.u.chosen,groups[0])
     tap(g,'play')
     assert.deepEqual(g.u.layout.order,order.filter(c=>!groups[0].includes(c)))
-    assert.equal(g.u.undo.length,0)
+    assert(g.u.undo.every(a=>!a.order.some(c=>groups[0].includes(c))))
     assert.equal(g.u.chosen.length,0)
   }finally{g.stop()}
 })
@@ -121,11 +120,11 @@ test('联网理牌不发请求，其他玩家出牌和重复同步不打乱本�
     await g.join(saved.code)
     await g.action('arrange')
     const layout=g.u.layout
-    await g.action('edit')
+    await g.action('sorting')
     g.receive({...R.view(saved,'me'),rev:2})
-    assert.deepEqual(g.u.layout,layout);assert(g.u.editing);assert.equal(calls,1)
+    assert.deepEqual(g.u.layout,layout);assert.equal(g.u.panel,'sorting');assert.equal(calls,1)
     g.receive({...R.view(saved,'me'),round:2,rev:3})
-    assert(!g.u.editing);assert.deepEqual(g.u.layout.groups,[])
+    assert.equal(g.u.panel,'');assert.equal(A.lockedGroups(g.u.layout).length,0);assert(g.u.layout.auto)
   } finally {g.stop()}
 })
 test('比较整手分法，避免先凑三带二再留三张散牌',()=>{
@@ -184,11 +183,12 @@ test('单机点击自动配牌、留逢人配、恢复自动配牌、点标签�
     await g.action('practice')
     tap(g,'arrange')
     assert(g.u.layout.pairedWild)
-    assert.match(g.u.notice,/2 手 · 1 炸 · 1 单/)
+    assert.match(g.u.notice,/2手 · 0炸 · 1同花顺 · 1单/)
+    tap(g,'sorting');await g.action('mode','reserve')
     tap(g,'arrange')
     assert(!g.u.layout.pairedWild)
     assert(!g.u.layout.groups.flat().includes(13))
-    tap(g,'arrange')
+    tap(g,'sorting');await g.action('mode','balanced');tap(g,'arrange')
     tap(g,'pickGroup')
     assert.equal(g.u.chosen.length,5)
     tap(g,'play')
@@ -226,17 +226,17 @@ test('点任意组员整组选中或取消，散牌独立，选完仍需确认�
     assert.deepEqual(saved.game.hands[0],[11])
   }finally{g.stop()}
 })
-test('手动理牌完成后点击牌面可叠加选中两组，编辑中保留逐张点选',async()=>{
+test('牌桌直接成组，点击牌面叠加选中两组，出牌按钮保持可用',async()=>{
   const {game:g,saved}=fixture()
   saved.game.hands[0]=[8,21,34,2,15,1]
   try{
-    await g.action('practice');tap(g,'edit')
+    await g.action('practice')
     for(const indices of [[0,1,2],[3,4]]){
       for(const i of indices)clickCard(g,i)
       tap(g,'group')
     }
-    clickCard(g,1);assert.deepEqual(g.u.chosen,[21])
-    tap(g,'done')
+    assert.equal(A.lockedGroups(g.u.layout).length,2)
+
     clickCard(g,1);assert.deepEqual(g.u.chosen,[8,21,34])
     clickCard(g,4);assert.deepEqual(g.u.chosen,[8,21,34,2,15])
     tap(g,'play');assert.equal(saved.game.top.kind,'三带二')
@@ -265,4 +265,105 @@ test('轻微抖动保留整组，长按只切换一张，横滑按范围选，�
     start(0);g.cancel()
     assert.deepEqual(g.u.chosen,prev)
   }finally{g.stop()}
+})
+test('本地与好友房手动留对不凑四炸，重复理牌、重连、恢复、拆组分别生效',async t=>{
+  for(const online of [false,true]){
+    const {saved,ctx}=fixture()
+    saved.code=online?'123456':''
+    saved.game.hands[0]=[5,18,31,44,9,22,35,13,11]
+    const cache={local:saved}
+    let calls=0
+    const open=async()=>{
+      const app=create({online,read:k=>cache[k],save:(k,v)=>cache[k]=structuredClone(v),
+        call:async()=>{calls++;return {room:R.view(saved,'me')}}})
+      t.after(()=>app.stop())
+      app.setScreen(ctx,645,390)
+      if(online)await app.join(saved.code)
+      else await app.action('practice')
+      return app
+    }
+    const g=await open()
+
+    for(const id of [5,31])clickCard(g,g.u.layout.order.indexOf(id))
+    tap(g,'group')
+    const before=structuredClone(g.u.layout)
+    tap(g,'arrange')
+    const arranged=structuredClone(g.u.layout)
+    assert.deepEqual(arranged.groups,[[9,22,35,13],[5,31],[18,44]])
+    assert.equal(arranged.order.indexOf(5),before.order.indexOf(5))
+    assert.equal(arranged.pairedWild,true)
+    assert.match(g.u.notice,/锁定1组/)
+    g.stop()
+    const again=await open()
+    assert.deepEqual(again.u.layout,arranged)
+    tap(again,'sorting');await again.action('mode','reserve');tap(again,'arrange')
+    assert.deepEqual(again.u.layout.manualIds,[5,31])
+    assert(!again.u.layout.groups.flat().includes(13))
+    tap(again,'undo')
+    assert.deepEqual(again.u.layout,arranged)
+    tap(again,'undo')
+    assert.deepEqual(again.u.layout,before)
+    clickCard(again,again.u.layout.order.indexOf(31));tap(again,'ungroup')
+    tap(again,'arrange')
+    assert(again.u.layout.groups.some(ids=>ids.length===4 && ids.includes(31) && ids.includes(18)))
+    assert.equal(calls,online?2:0)
+  }
+})
+test('手动组的逢人配不借出，余牌不能冒充整手收尾',()=>{
+  const layout={order:[13,8,5,67],groups:[[13,8]]}
+  const a=A.arrangeRemaining(layout,0,true)
+  assert.deepEqual(a.groups,[[13,8]])
+  assert.equal(a.pairedWild,false)
+  assert.deepEqual(A.arrangeRemaining(a,0,true),a)
+  const five=A.arrangeRemaining({order:[7,20,1,14,27,53,107],groups:[[7,20]]},0,true)
+  assert(five.groups.some(g=>g.length===2 && g.includes(53) && g.includes(107)))
+})
+test('先自动再手动，其他自动组仍能重排，出牌后只保留尚存的手动组员',()=>{
+  const first=A.automatic([5,18,31,44,9,22,35,13,11],0,true)
+  const manual=A.move(first,[5,31,11],0,true)
+  const plan=A.arrangeRemaining(manual,0,false)
+  assert.deepEqual(plan.manualIds,[5,31,11])
+  assert(!plan.groups.flat().includes(13))
+  const after=A.reconcile(plan,plan.order.filter(c=>c!==31),0)
+  assert.deepEqual(after.manualIds,[5,11])
+  assert.deepEqual(A.arrangeRemaining(after,0,true).groups[0],[5,11])
+  const single=A.reconcile(after,after.order.filter(c=>c!==11),0)
+  assert.deepEqual(single.manualIds,[])
+  assert(A.arrangeRemaining(single,0,true).groups.some(ids=>ids.includes(5) && ids.includes(18)))
+})
+test('不足两张散牌不改顺序或建立空快照，按点数可解除全部手动组',async t=>{
+  const {game:g,saved}=fixture()
+  t.after(()=>g.stop())
+  saved.game.hands[0]=[1,2,3,4,5]
+  await g.action('practice')
+  for(const i of [0,2]){clickCard(g,i);clickCard(g,i+1);tap(g,'group')}
+
+  const manual=structuredClone(g.u.layout)
+  tap(g,'arrange')
+  assert.deepEqual(g.u.layout,manual)
+  assert.equal(g.u.undo.length,2)
+  assert.match(g.u.notice,/不足两张/)
+  tap(g,'sorting');tap(g,'byRank');tap(g,'arrange')
+  assert.equal(A.label(g.u.layout.groups[0],0),'同花顺')
+})
+test('各级别随机手牌保留多组的实体牌和先后顺序，不重复、不遗漏、不拆自动组',()=>{
+  let seed=9473
+  const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)
+  for(let level=0;level<13;level++){
+    for(const hand of require('./game').deal(level,0,rand).hands){
+      const fixed=[hand.slice(2,5),hand.slice(8,10),hand.slice(16,21)]
+      let layout={order:hand,groups:fixed}
+      for(const wild of [true,false,true]){
+        layout=A.arrangeRemaining(layout,level,wild)
+        assert.deepEqual(C.sort(layout.order,level),hand)
+        assert.deepEqual(layout.groups.filter(g=>layout.manualIds.includes(g[0])),fixed)
+        assert.deepEqual(A.reconcile(layout,hand,level),layout)
+        for(const group of layout.groups){
+          const i=layout.order.indexOf(group[0])
+          assert.deepEqual(layout.order.slice(i,i+group.length),group)
+          if(!layout.manualIds.includes(group[0]))assert(C.identify(group,level))
+        }
+      }
+    }
+  }
 })
