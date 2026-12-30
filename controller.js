@@ -4,9 +4,9 @@ const A=require('./arrange')
 const R=require('./room')
 const T=require('./tribute')
 const rules=[
-  '六人交叉坐，青朱两队各三人。三副牌，',
-  '每人 27 张。首局打 2，随机一人先出。',
-  '逆时针出牌，余牌 10 张及以下显示张数。',
+  '六人交叉组队。三副牌，每局洗牌后随机切牌。',
+  '首局打 2，先摸、先出独立随机。后由末游先摸。',
+  '逆时针发 27 轮并出牌，余 10 张起报数。',
   '大王 ＞ 小王 ＞ 级牌 ＞ A 至 2（跳过级牌）。',
   '红心级牌可替代普通牌，不能替代大小王。',
   '可出单张、对子、三张、三带二、五张顺子、',
@@ -36,7 +36,7 @@ const scoring=[
 ]
 function create(platform) {
   const u={rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
-    starting:false,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null}
+    starting:false,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
   let screen,photo,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
   let busyAction='',waitingStart=null,waitingExit=null
   let clockTimer,frame=null,deadline=0,pausedAt=0
@@ -50,20 +50,24 @@ function create(platform) {
     frame=null
     if(!visible || !u.v)return
     const now=Date.now(),left=Math.max(0,deadline-now)
-    u.seconds=Math.ceil(left/1000)
+    // The first deadline includes the deal. A resync only advances the same animation.
+    const extra=left-u.v.turnMs
+    u.dealing=u.v.state==='playing' && extra>0 && Number.isInteger(u.v.game.drawFirst)
+      ?{progress:Math.max(0,1-extra/R.DEAL_MS)}:null
+    u.seconds=Math.ceil(Math.min(left,u.v.turnMs??left)/1000)
     if(u.motion){
       u.motion.progress=Math.min(1,Math.max(0,(now-u.motion.start)/u.motion.duration))
       if(u.motion.progress>=1)u.motion=null
     }
     render()
-    if(u.motion && typeof requestAnimationFrame==='function')frame=requestAnimationFrame(refresh)
-    else if(u.motion)clockTimer=setTimeout(refresh,32)
+    if((u.motion || u.dealing) && typeof requestAnimationFrame==='function')frame=requestAnimationFrame(refresh)
+    else if(u.motion || u.dealing)clockTimer=setTimeout(refresh,u.dealing?Math.min(32,extra):32)
     else if(left && u.v.state==='playing')clockTimer=setTimeout(refresh,(left-1)%1000+1)
   }
   function present(v,old){
     stopDrawing()
     const now=Date.now()
-    const sameRound=old && old.code===v.code && old.round===v.round && old.me===v.me
+    const sameRound=old && old.code===v.code && old.round===v.round && old.me===v.me && old.dealId===v.dealId
     const same=sameRound && old.rev===v.rev
     const end=now+(v.remaining||0)
     deadline=same?Math.min(deadline,end):end
@@ -201,7 +205,10 @@ function create(platform) {
       toast('本局已结束，不计分，可重新开局')
     }else if(old && old.host!==v.host && v.host===v.me)toast('原房主已离桌，你已成为房主')
     if(u.mode==='cloud')schedule(v.state==='playing'?950:1650)
-    else if(v.state==='playing')schedule(v.game.turn===v.me && !u.fast?v.remaining:u.speed?120:u.fast?240:850)
+    else if(v.state==='playing'){
+      const timed=v.game.turn===v.me && !u.fast
+      schedule(timed || v.remaining>v.turnMs?v.remaining:u.speed?120:u.fast?240:850)
+    }
     else clearTimeout(timer)
   }
   function localUpdate() {
@@ -216,14 +223,14 @@ function create(platform) {
     if(fresh || !u.saved || (u.saved.result && u.saved.result.cleared)) {
       platform.save('arrange_local',null)
       u.saved=R.create('me','',Date.now())
-      R.begin(u.saved,Date.now(),Math.random)
-    }else if(u.saved.state==='playing' && u.saved.game.turn===0){
+      R.begin(u.saved,Date.now(),Math.random,R.DEAL_MS)
+    }else if(u.saved.state==='playing'){
       u.saved.deadline=Date.now()+R.turnMs(u.saved)
     }
     localUpdate()
   }
   function home(){
-    stopDrawing();u.motion=null;pausedAt=0;waitingExit=null;u.intent=null
+    stopDrawing();u.motion=null;u.dealing=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
     u.editing=false;u.undo=[];u.layout=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice='';render()
   }
@@ -348,6 +355,7 @@ function create(platform) {
   }
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
+    if(u.dealing && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage'].includes(act))return
     if(['arrange','edit','done','byRank','undo','group','ungroup','pickGroup'].includes(act))return editAction(act,arg)
     if(u.editing && ['play','pass','hint','auto'].includes(act))return
     switch(act) {
@@ -383,7 +391,7 @@ function create(platform) {
         return
       case 'next':
         if(u.mode==='cloud') return cloud('next')
-        R.begin(u.saved,Date.now(),Math.random);localUpdate();return
+        R.begin(u.saved,Date.now(),Math.random,R.DEAL_MS);localUpdate();return
       case 'pass':return submit([])
       case 'play':return submit(u.chosen.slice())
       case 'offer':u.chosen=[arg];break
@@ -510,7 +518,7 @@ function create(platform) {
       visible=true;stopDrawing()
       if(u.v)refresh()
       else render()
-      schedule(150)
+      schedule(u.mode==='local' && u.dealing?Math.max(0,deadline-Date.now()):150)
     },
     stop(){epoch++;visible=false;endGesture();stopDrawing();clearTimeout(timer);clearTimeout(toastTimer)}}
 }

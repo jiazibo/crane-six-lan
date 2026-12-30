@@ -1,30 +1,30 @@
 const T=require('./tribute')
 const G=require('./game')
 const S=require('./score')
-const TURN_MS=60000,FIRST_MS=120000
+const TURN_MS=60000,FIRST_MS=120000,DEAL_MS=2000
 function create(uid,code,now) {
   return {code,users:[uid,null,null,null,null,null],host:0,rev:1,state:'waiting',levels:[0,0],round:0,
     expires:now+4*3600000,game:null,result:null,deadline:0}
 }
-function begin(r,now,rng) {
+function begin(r,now,rng,delay=0) {
   r.dealId=(r.dealId||0)+1
-  if(r.retry){
-    const {level,last}=r.retry
-    r.game=G.deal(level,last?last[0]:Math.floor(rng()*6),rng)
-    if(last)T.setup(r.game,last)
-    r.retry=null;r.state='playing';clock(r,now)
-    return
-  }
   const again=r.result && !r.result.cleared
-  const first=again?r.game.finish[0]:Math.floor(rng()*6)
-  if(!again) r.levels=[0,0]
-  r.round=again?r.round+1:1
-  const last=again?r.game.finish:null
+  const last=r.retry?r.retry.last:again?r.game.finish:null
+  const level=r.retry?r.retry.level:again?r.result.next:0
+  if(!r.retry){
+    if(!again)r.levels=[0,0]
+    r.round=again?r.round+1:1
+  }
+  r.retry=null
   r.previousOrder=last?last.slice():null
-  r.game=G.deal(again?r.result.next:0, first, rng)
-  if(last) T.setup(r.game,last)
+  // The first deal uses independent draws. Tribute determines the actual lead later.
+  const lead=last?last[0]:Math.floor(rng()*6)
+  const drawFirst=last?last[5]:Math.floor(rng()*6)
+  r.game=G.deal(level,lead,rng,drawFirst)
+  if(last)T.setup(r.game,last)
   r.result=null;r.state='playing'
-  clock(r,now)
+  r.dealUntil=now+delay
+  clock(r,r.dealUntil)
 }
 function turnMs(r){
   if(r.state!=='playing')return 0
@@ -66,11 +66,11 @@ function dispatch(r,uid,e,now=Date.now(),rng=Math.random) {
       case 'start':
         if(r.host!==i || r.state!=='waiting') throw Error('请等房主开局')
         if(r.users.includes(null) && !e.fill) throw Error('还没坐满六人')
-        begin(r,now,rng)
+        begin(r,now,rng,DEAL_MS)
         break
       case 'next':
         if(r.host!==i || r.state!=='finished') throw Error('请等房主继续')
-        begin(r,now,rng)
+        begin(r,now,rng,DEAL_MS)
         break
       case 'endRound':
         if(i!==r.host)throw Error('仅房主可结束本局')
@@ -83,13 +83,14 @@ function dispatch(r,uid,e,now=Date.now(),rng=Math.random) {
         r.state='closed';r.game=null;r.deadline=0
         break
       case 'leave':
-        if(r.state==='playing' && r.game.turn===i)r.deadline=Math.min(r.deadline,now+850)
+        if(r.state==='playing' && r.game.turn===i)r.deadline=Math.min(r.deadline,Math.max(now,r.dealUntil||0)+850)
         r.users[i]=null
         if(i===r.host) r.host=r.users.findIndex(Boolean)
         if(r.host===-1) r.state='closed'
         break
       case 'play':
         if(r.state!=='playing' || r.game.turn!==i) throw Error('还没轮到你')
+        if(now<r.dealUntil)throw Error('发牌中，请稍候')
         if(now>=r.deadline) move(r,bot(r.game),now)
         else move(r,e.ids,now)
         break
@@ -106,4 +107,4 @@ function view(r,uid,now=Date.now()) {
     levels:r.levels,seated:r.users.map(Boolean),result:r.result,game:r.game?G.view(r.game,me):null,
     turnMs:turnMs(r),remaining:Math.max(0,r.deadline-now)}
 }
-module.exports={create,dispatch,view,begin,move,bot,turnMs}
+module.exports={DEAL_MS,create,dispatch,view,begin,move,bot,turnMs}

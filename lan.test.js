@@ -14,7 +14,8 @@ function client(h,i){
   }
   h.attach(c);return c
 }
-for(let n=1;n<=6;n++)test(n+' 真人 + '+(6-n)+' 电脑，连续两局含进还贡、重连和结算',()=>{
+for(let n=1;n<=6;n++)test(n+' 真人 + '+(6-n)+' 电脑，连续两局含进还贡、重连和结算',t=>{
+  t.mock.timers.enable({apis:['Date'],now:100000})
   const h=makeHub(),ps=Array.from({length:n},(_,i)=>client(h,i+1))
   ps.forEach(c=>c.call('join'))
   const host=ps[0]
@@ -25,6 +26,7 @@ for(let n=1;n<=6;n++)test(n+' 真人 + '+(6-n)+' 电脑，连续两局含进还�
   for(let k=1;k<=2;k++){
     if(k===2)host.call('next')
     assert.equal(host.view.round,k)
+    t.mock.timers.tick(R.DEAL_MS)
     assert.throws(()=>client(h,20).call('join'),/已开始/)
     assert.equal(new Set(ps.flatMap(p=>p.view.game.hand)).size,ps.reduce((s,p)=>s+p.view.game.hand.length,0))
     assert(!JSON.stringify(host.view).includes('users'))

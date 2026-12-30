@@ -53,7 +53,9 @@ test('竖屏转横屏再转回，手牌、选中组、手动拖动和倒计时�
       assert.equal(u.seconds,before)
     }
     tap('pickGroup');assert.equal(u.chosen.length,0)
-    const final=cards()[26];tap(final);assert.equal(u.chosen[0],final.arg)
+    const final=cards()[26]
+    const group=u.layout.groups.find(ids=>ids.includes(final.arg))
+    tap(final);assert.deepEqual([...u.chosen],group?[...group]:[final.arg])
     tap(final);tap('edit')
     const first=cards()[0]
     point(first);point(cards()[26],'move',43)

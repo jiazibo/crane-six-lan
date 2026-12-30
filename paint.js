@@ -355,7 +355,7 @@ function paint(ui,ctx,H,image,W=390) {
     }
   }
   function tableSeat(i,x,y){
-    const role=side(i),active=g.turn===i,owner=g.top?.seat===i
+    const role=side(i),active=ui.dealing?g.drawFirst===i:g.turn===i,owner=g.top?.seat===i
     const palette=role===rival?coral:jade
     const fin=g.finish.indexOf(i),a=ui.motion?.seat===i?ui.motion:null
     const count=fin>=0?places[fin]:remaining(g.counts[i])
@@ -378,10 +378,11 @@ function paint(ui,ctx,H,image,W=390) {
       if(count)text(count,statusX,y+(active||owner||passed?-10:0),13,active?gold:fg,700)
     }else{
       sideBadge(role,x,y-23,56,19)
-      nickname(i,x,y+(count?3:12),58,26,fg)
+      nickname(i,x,y+(count || (active && ui.dealing)?3:12),58,26,fg)
       if(count)text(count,x,y+28,14,active?gold:fg,700)
     }
-    if(active)clockBadge(statusX,statusY,wide?44:54,19)
+    if(active && ui.dealing)text('先摸',statusX,wide?y:y+28,13,gold,700)
+    else if(active)clockBadge(statusX,statusY,wide?44:54,19)
     else if(owner){
       const w=wide?40:54
       rect(statusX-w/2,statusY-8.5,w,17,7,palette.pill)
@@ -468,6 +469,59 @@ function paint(ui,ctx,H,image,W=390) {
       const i=(me+d)%6,{x,y}=position(i)
       tableSeat(i,x,y)
     }
+  }
+  function cardBack(x,y,angle,scale=1){
+    ctx.save()
+    ctx.translate(x,y);ctx.rotate(angle);ctx.scale(scale,scale)
+    rect(-12,-17,24,35,3,'#02191677')
+    rect(-12,-18,24,34,3,'#fff2cf')
+    rect(-10.5,-16.5,21,31,2,'#86293b')
+    rect(-8.5,-14.5,17,27,1.5,null,'#ffc68d',.8)
+    ctx.rotate(Math.PI/4)
+    rect(-4.5,-4.5,9,9,1,'#f5cb89')
+    rect(-2.5,-2.5,5,5,.5,'#902b3a')
+    ctx.restore()
+  }
+  function dealAnimation(){
+    const first=g.drawFirst,p=ui.dealing.progress
+    const cy=wide?(H-85)/2:(H-130)/2
+    const cut=.14,flight=.095
+    const step=(1-cut-flight)/161
+    const landed=Math.max(0,Math.min(162,1+Math.floor((p-cut-flight)/step)))
+    const mine=Math.floor((landed+5-(me-first+6)%6)/6)
+    if(wide)wideBoard(ui.mode==='cloud')
+    else{
+      link('退出',39,25,'exitMenu',cream,68)
+      text('第 '+v.round+' 局',mid,25,16,cream,650)
+      link('牌谱',308,25,'log',gold,48);link('规则',359,25,'rules',gold,48)
+      rect(12,48,366,H-154,24,'#0b574c82','#adcb9547')
+    }
+    seats()
+    const spacing=wide?Math.min(23,(W-60)/26):12
+    const ownX=j=>mid+(j-13)*spacing
+    const ownY=j=>H-52+Math.pow((j-13)/13,2)*9
+    for(let j=0;j<mine;j++)cardBack(ownX(j),ownY(j),(j-13)*.015,1.45)
+    const swing=Math.sin(Math.PI*Math.min(1,p/cut))
+    if(p<1-flight){
+      cardBack(mid-22*swing,cy+3,-swing*.16,1.15)
+      cardBack(mid+22*swing,cy-3,swing*.16,1.15)
+    }
+    // Card backs follow exactly the same seat order as the server. No other hands are needed.
+    for(let i=landed;i<162;i++){
+      const t=(p-cut-i*step)/flight
+      if(t<0)break
+      const seat=(first+i)%6,j=Math.floor(i/6),a=position(seat)
+      const tx=seat===me?ownX(j):a.x,ty=seat===me?ownY(j):a.y+(wide?38:56)
+      const arc=Math.sin(Math.PI*t)
+      const x=mid+(tx-mid)*t,y=cy+(ty-cy)*t-arc*8
+      cardBack(x,y,(tx-mid)*.0015*arc,.8+(seat===me ? .5 : -.25)*t)
+    }
+    const label=p<cut?'随机切牌':name(first)+'先摸  ·  '+(v.round===1?name(g.turn)+'先出':'逆时针发牌')
+    const y=wide?H-137:cy+95
+    rect(mid-118,y-21,236,42,14,'#052c29','#8db69a')
+    text(label,mid,y-4,15,cream,700)
+    rect(mid-97,y+10,194,3,1.5,'#356158')
+    if(landed)rect(mid-97,y+10,194*landed/162,3,1.5,gold)
   }
   function table() {
     const online=ui.mode==='cloud'
@@ -692,6 +746,7 @@ function paint(ui,ctx,H,image,W=390) {
   else if(!v)home()
   else if(v.state==='waiting')lobby()
   else if(v.state==='finished' && !ui.motion)result()
+  else if(ui.dealing)dealAnimation()
   else table()
   if(ui.panel==='rules')panel('玩法规则',ui.rules)
   if(ui.panel==='score')panel('计分与升级',ui.scoring)

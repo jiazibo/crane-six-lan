@@ -1,12 +1,18 @@
 const C=require('./cards')
 const Bot=require('./bot')
-function deal(level=0,first=0,random=Math.random) {
+function deal(level=0,first=0,random=Math.random,drawFirst=Math.floor(random()*6)) {
   const deck=Array.from({length:162},(_,i)=>i)
   for(let i=161;i>0;i--) {
     const k=Math.floor(random()*(i+1))
     const tmp=deck[i];deck[i]=deck[k];deck[k]=tmp
   }
-  return {hands:Array.from({length:6},(_,i)=>C.sort(deck.slice(i*27,i*27+27),level)),
+  // Cut between two cards, then deal in increasing seat order, counterclockwise on screen.
+  const cut=1+Math.floor(random()*(deck.length-1))
+  const piles=Array.from({length:6},()=>[])
+  for(let n=0;n<deck.length;n++){
+    piles[(drawFirst+n)%6].push(deck[(cut+n)%deck.length])
+  }
+  return {drawFirst,hands:piles.map(cards=>C.sort(cards,level)),
     level,turn:first,finish:[],top:null,passed:[],last:Array(6).fill(''),step:0,history:[],played:Array(15).fill(0),acted:Array(6).fill(false),done:false}
 }
 // Earlier practice saves have only a short history. The first six turns visit every seat.
@@ -61,7 +67,7 @@ function auto(g) {
   return Bot.choose(view(g,g.turn))
 }
 function view(g,i) {
-  return {tribute:g.tribute||null,hand:g.hands[i].slice(),counts:g.hands.map(h=>h.length),level:g.level,
+  return {drawFirst:g.drawFirst,tribute:g.tribute||null,hand:g.hands[i].slice(),counts:g.hands.map(h=>h.length),level:g.level,
     turn:g.turn,finish:g.finish,top:g.top,last:g.last,step:g.step,history:g.history,played:g.played?.slice(),done:g.done}
 }
 module.exports={deal,play,auto,view,acted}
