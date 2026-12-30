@@ -42,14 +42,14 @@ for(const delay of [80,650])test('出牌即时预览只飞一次，确认耗时 
   assert(labels.some(s=>/出牌 1 张.*确认中/.test(s)))
   assert(!u.hits.some(h=>['play','pass','card','pickGroup'].includes(h.act)))
   const flight=u.motion
-  assert.equal(flight.duration,250)
+  assert.equal(flight.duration,130)
   await game.action('play')
   await game.action('pass')
   assert.equal(sent.length,1)
   t.mock.timers.tick(delay)
   apply();await done
   assert.equal(u.preview,null)
-  assert.equal(u.motion,delay<250?flight:null)
+  assert.equal(u.motion,delay<flight.duration?flight:null)
   assert.equal(u.v.game.step,1)
   assert.equal(u.v.game.hand.length,26)
   assert.equal(u.latency,delay)

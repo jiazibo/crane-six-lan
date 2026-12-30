@@ -1,4 +1,5 @@
 const paint=require('./paint')
+const F=require('./feel')
 const Themes=require('./themes')
 const C=require('./cards')
 const A=require('./arrange')
@@ -20,7 +21,8 @@ const rules=[
   '过牌算一次，选贡还贡各 60 秒，另计。',
   '点组内任一张选整组，长按单选，横滑多选。',
   '点成组自动锁定，拖标签或已选牌可换位。',
-  '花可选同花顺。长按智能理牌可设置偏好。'
+  '选好牌上滑越线松手出牌，拉回取消。',
+  '拖至目标牌中央停留可合组。设置可调牌感。'
 ]
 const scoring=[
   '第 1 至 6 名依次得 5、4、3、3、1、0 分。',
@@ -48,9 +50,75 @@ function create(platform) {
   let busyAction='',waitingStart=null,waitingExit=null
   let clockTimer,frame=null,deadline=0,pausedAt=0
   let lastPrompt='',pulseStart=null
+  u.feel=F.preferences(platform.read('feel'))
+  const fx=F.feedback(()=>u.feel)
+  let lastDeal=-1,throwFrom=null
+  function reduced(){return !!platform.reducedMotion?.()}
+  // Hand transitions take a snapshot of screen coordinates, never game state.
+  function glide(ms,from=u.positions){
+    u.glide=null
+    if(!from || !visible || !screen || reduced() || u.feel.mode==='fast' || typeof requestAnimationFrame!=='function')return
+    u.glide={start:Date.now(),duration:ms,from,progress:0}
+  }
+  function animate(ms){
+    glide(ms)
+    if(u.glide){stopDrawing();refresh()}
+  }
+  function flight(m,seat,from){
+    const duration=F.duration(u.feel.mode,m)
+    const meta=m.ids.length?C.identify(m.ids,u.v.game.level):null
+    const fly={seat,pass:!m.ids.length,start:Date.now(),duration,progress:0,from,
+      ids:m.ids,bomb:meta?.bomb||0,kind:meta?.kind,mine:seat===u.v.me}
+    if(fly.pass)fx.cue('pass')
+    else if(reduced())fx.cue('land',fly)
+    if(reduced())return null
+    if(u.mode==='local' && (u.speed||u.fast))fly.duration=Math.min(duration,u.speed?105:210)
+    return fly
+  }
+  function playedFrom(ids){
+    if(throwFrom)return throwFrom
+    const points=ids.map(id=>u.positions?.[id]).filter(Boolean)
+    if(!points.length)return null
+    return {x:points.reduce((n,p)=>n+p.x+28,0)/points.length,y:Math.min(...points.map(p=>p.y))+42}
+  }
+  function feedbackFrame(){
+    if(u.dealing){
+      const n=Math.floor(u.dealing.progress*18)
+      if(n!==lastDeal){
+        if(lastDeal<0 && n<3)fx.cue('shuffle')
+        if(n>=3)fx.cue('deal',n)
+        lastDeal=n
+      }
+    }else lastDeal=-1
+    const m=u.motion
+    if(m && !m.pass && !m.landed && m.progress>=.76){
+      m.landed=true
+      fx.cue('land',m)
+    }
+  }
+  function feelAction(act,arg){
+    if(!u.layout || u.preview || u.fast || u.dealing || u.v?.spectator)return
+    if(act==='feel'){
+      u.panel='feel';u.notice='';endGesture();return render()
+    }
+    if(u.panel!=='feel')return
+    if(act==='feelMode' && Object.hasOwn(F.presets,arg)){
+      u.feel=F.preferences({mode:arg,swipe:u.feel.swipe,combine:u.feel.combine})
+    }else if(act==='feelOption' && ['sound','speech','haptic','swipe','combine'].includes(arg)){
+      u.feel[arg]=!u.feel[arg]
+    }else return
+    platform.save('feel',u.feel)
+    fx.stop();fx.unlock()
+    if(arg==='sound' || act==='feelMode')fx.cue('snapTest')
+    if(arg==='haptic')fx.cue('ready')
+    u.voiceMissing=u.feel.speech && !fx.chooseVoice()
+    if(u.feel.speech && (arg==='speech'||act==='feelMode'))fx.say({ids:[5,18]},0)
+    render()
+  }
   function updatePrompt(now){
     const prompt=paint.turnPrompt(u)
     if(lastPrompt!==prompt){
+      if(prompt && visible && !u.preview)fx.cue('turn')
       lastPrompt=prompt
       pulseStart=prompt && visible && !platform.reducedMotion?.()?now:null
       if(platform.turnTitle)platform.turnTitle(prompt)
@@ -76,12 +144,17 @@ function create(platform) {
     u.seconds=Math.ceil(Math.min(left,u.v.turnMs??left)/1000)
     updatePrompt(now)
     if(!visible)return
+    if(u.glide){
+      u.glide.progress=Math.min(1,Math.max(0,(now-u.glide.start)/u.glide.duration))
+      if(u.glide.progress>=1)u.glide=null
+    }
     if(u.motion){
       u.motion.progress=Math.min(1,Math.max(0,(now-u.motion.start)/u.motion.duration))
-      if(u.motion.progress>=1)u.motion=null
     }
+    feedbackFrame()
+    if(u.motion?.progress>=1)u.motion=null
     render()
-    const moving=u.motion || u.dealing || pulseStart!==null
+    const moving=u.glide || u.motion || u.dealing || pulseStart!==null
     if(moving && typeof requestAnimationFrame==='function')frame=requestAnimationFrame(refresh)
     else if(moving)clockTimer=setTimeout(refresh,u.dealing?Math.min(32,extra):32)
     else if(left && u.v.state==='playing')clockTimer=setTimeout(refresh,(left-1)%1000+1)
@@ -98,13 +171,16 @@ function create(platform) {
     u.notice=''
     u.preview={op:request.op,ids,label,layout,tribute,
       game:move?{...g,hand,top:{...move,seat:me},last:Array(6).fill('')}:g}
-    u.motion=!tribute && !pass && !platform.reducedMotion?.()
-      ?{seat:me,pass:false,start:Date.now(),duration:250,progress:0}:null
+    if(!tribute && pass)fx.cue('pass')
+    if(move)glide(180)
+    u.motion=move?flight(move,me,playedFrom(ids)):null
     stopDrawing();refresh()
   }
   function rejectPreview(op){
     if(!u.preview || u.preview.op!==op)return
-    u.preview=null;u.motion=null
+    const from={...u.positions}
+    for(const id of u.preview.ids)from[id]={x:screen?.W/2-28,y:(screen?.H||640)*.39}
+    u.preview=null;u.motion=null;glide(185,from);fx.cue('error')
     stopDrawing();refresh()
   }
   function present(v,old,settled){
@@ -127,12 +203,15 @@ function create(platform) {
         const matches=seen && !seen.tribute && move.seat===v.me &&
           seen.ids.length===move.ids.length && move.ids.every(id=>seen.ids.includes(id))
         // Continue a fast acknowledgement mid-flight without replaying a slow one.
-        if(matches)u.motion=animation
-        else if(!platform.reducedMotion?.()){
-          const quick=u.mode==='local' && (u.speed || u.fast)
-          const duration=quick?(u.speed?105:210):250
-          u.motion={seat:move.seat,pass:!move.ids.length,start:now,duration,progress:0}
+        if(matches)u.motion=animation || (move.ids.length || reduced()?null:{seat:v.me,pass:true,start:now,duration:150,progress:0})
+        else{
+          const mine=move.seat===v.me && move.ids.length
+          if(mine)glide(180)
+          u.motion=flight(move,move.seat,mine?playedFrom(move.ids):null)
         }
+        if(!v.game.top && old.game.top && u.motion)u.motion.collect=F.onTable(old.game)
+        if(!u.speed)fx.say(move,v.game.level)
+        if(move.ids.length && !v.game.counts[move.seat])fx.cue('finish')
       }
     }
     refresh()
@@ -148,7 +227,8 @@ function create(platform) {
   }
   function endGesture(){
     if(gesture)clearTimeout(gesture.hold)
-    gesture=null;u.drop=null
+    if(gesture)clearTimeout(gesture.dwell)
+    gesture=null;u.drop=null;u.dragging=null;u.brush=null
   }
   function clear(){u.chosen=[];hintIndex=0;endGesture()}
   function toggleGroup(ids){
@@ -163,7 +243,7 @@ function create(platform) {
     platform.save('arrange_'+u.mode,{key:layoutKey(v),layout:u.layout,undo:u.undo})
   }
   function closeTools(){
-    if(['sorting','flowers'].includes(u.panel))u.panel=''
+    if(['sorting','flowers','feel'].includes(u.panel))u.panel=''
     endGesture()
   }
   function updateLayout(v,old){
@@ -175,6 +255,7 @@ function create(platform) {
     const same=old && old.game && old.state==='playing' && u.layout && layoutKey(old)===layoutKey(v)
     if(same && g.hand.length===u.layout.order.length && g.hand.every(id=>u.layout.order.includes(id)))return
     closeTools();clear()
+    if(!same){u.positions=null;u.glide=null}
     const prior=same?u:platform.read('arrange_'+u.mode)
     const cached=(same || prior?.key===layoutKey(v)) && prior.layout
     const valid=cached && Array.isArray(cached.order) && g.hand.every(c=>cached.order.includes(c))
@@ -195,17 +276,19 @@ function create(platform) {
     saveLayout(v)
   }
   function changeLayout(layout){
-    if(JSON.stringify(layout)!==JSON.stringify(u.layout)){
+    const changed=JSON.stringify(layout)!==JSON.stringify(u.layout)
+    if(changed){
       u.undo=u.undo.slice(-19).concat([u.layout])
       u.layout=layout;saveLayout()
     }
     clear()
+    if(changed)animate(u.feel.mode==='full'?380:280)
   }
   function arrange(){
     const level=u.v.game.level
     const next=A.arrangeRemaining(u.layout,level,true,u.prefs.mode)
     if(next===u.layout)return toast('已保留锁定组，剩余不足两张')
-    changeLayout(next)
+    changeLayout(next);fx.cue('sort')
     const {turns,singles,bombs}=A.summary(next,level)
     const flowers=next.groups.filter(ids=>C.identify(ids,level)?.kind==='同花顺').length
     toast(turns+'手 · '+(bombs-flowers)+'炸 · '+flowers+'同花顺 · '+singles+'单 · 锁定'+A.lockedGroups(next).length+'组')
@@ -244,7 +327,7 @@ function create(platform) {
         order.splice(order.indexOf(group[0]),5,...m.ids)
         next=A.reconcile({...next,order},order,g.level)
       }
-      closeTools();changeLayout(A.keepRows(next))
+      closeTools();changeLayout(A.keepRows(next));fx.cue('group')
       return toast('已锁定 '+main.length+' 套同花顺 · 可撤销')
     }
     render()
@@ -252,7 +335,7 @@ function create(platform) {
   function editAction(act,arg){
     if(!u.layout || u.fast || u.dealing || u.preview || u.v.game.partner)return
     if(u.panel==='flowers' && !['safeRuns','alternatives','flowerPage','chooseRun','groupRuns'].includes(act))return
-    if(u.panel && !['sorting','flowers'].includes(u.panel))return
+    if(u.panel && !['sorting','flowers','feel'].includes(u.panel))return
     const g=u.v.game
     switch(act){
       case 'sorting':
@@ -270,7 +353,7 @@ function create(platform) {
         closeTools();changeLayout(A.plain(g.hand,g.level));return toast('已按点数重排 · 可撤销')
       case 'undo':
         if(u.undo.length){
-          u.layout=u.undo.pop();saveLayout();clear()
+          u.layout=u.undo.pop();saveLayout();clear();animate(240);fx.cue('insert')
           return toast('已撤销上一步 · 还可撤销 '+u.undo.length+' 步')
         }
         break
@@ -285,7 +368,7 @@ function create(platform) {
         if(u.chosen.length>=2){
           const first=u.layout.order.findIndex(id=>u.chosen.includes(id))
           changeLayout(A.move(u.layout,u.chosen,first,true,u.prefs.lock,g.level))
-          return toast(u.prefs.lock?'已成组并锁定':'已成组')
+          fx.cue('group');return toast(u.prefs.lock?'已成组并锁定':'已成组')
         }
         break
       case 'ungroup':
@@ -367,6 +450,7 @@ function create(platform) {
     localUpdate()
   }
   function home(){
+    fx.stop();u.glide=null;u.positions=null
     u.preview=null;u.latency=null;u.watchers=0;u.signals=null;u.disconnected=false;unconfirmed=null;recovering=false;failures=0
     stopDrawing();u.motion=null;u.dealing=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
@@ -511,7 +595,7 @@ function create(platform) {
     } else if(v.state==='playing') {
       const timed=g.turn===v.me && !u.fast
       if(timed && Date.now()<deadline){schedule(deadline-Date.now());return}
-      if(!timed && ((u.panel && !['flowers','sorting'].includes(u.panel)) || gesture)){schedule(350);return}
+      if(!timed && ((u.panel && !['flowers','sorting','feel'].includes(u.panel)) || gesture)){schedule(350);return}
       R.move(u.saved,R.bot(u.saved.game),Date.now());localUpdate()
     }
   }
@@ -520,17 +604,17 @@ function create(platform) {
       const {game:g,me,state}=u.v
       if(state!=='playing' || g.turn!==me || u.preview)return
       const tribute=T.pending(g)
-      if(!ids.length && !tribute && !g.top)return toast('首出不能过牌')
+      if(!ids.length && !tribute && !g.top){fx.cue('error');return toast('首出不能过牌')}
       const move=!tribute && ids.length?C.identify(ids,g.level,g.top):null
       if(ids.length && !tribute && (!move || !ids.every(id=>g.hand.includes(id))))
-        return toast('牌型不符或没有压过上家')
+        {fx.cue('error');return toast('牌型不符或没有压过上家')}
       return cloud('play',{ids},{move})
     }
     try {
       if(u.saved.game.turn!==0) throw Error('还没轮到你')
       if(Date.now()>=deadline)return tick()
       R.move(u.saved,ids,Date.now());localUpdate()
-    } catch(e) {toast(e.message)}
+    } catch(e) {fx.cue('error');toast(e.message)}
   }
   function hint(g) {
     if(T.pending(g)) {
@@ -554,7 +638,7 @@ function create(platform) {
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
     if(u.preview && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage','themes','chooseTheme'].includes(act))return
-    if(['sorting','flowers'].includes(u.panel) && ['auto','play','pass','hint'].includes(act))return
+    if(['sorting','flowers','feel'].includes(u.panel) && ['auto','play','pass','hint'].includes(act))return
     if(u.panel==='themes'){
       if(act==='chooseTheme'){
         if(!Themes.all.some(t=>t.id===arg))return
@@ -571,6 +655,7 @@ function create(platform) {
       if(!['rules','score','log','logPage','close'].includes(act))return
     }
     if(u.dealing && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage'].includes(act))return
+    if(['feel','feelMode','feelOption'].includes(act))return feelAction(act,arg)
     if(['arrange','sorting','mode','preference','lock','byRank','undo','group','ungroup','pickGroup',
         'flush','safeRuns','alternatives','flowerPage','chooseRun','groupRuns'].includes(act))return editAction(act,arg)
     switch(act) {
@@ -662,6 +747,7 @@ function create(platform) {
     render()
   }
   function down(x,y) {
+    fx.unlock()
     const a=at(x,y)
     if(!a || u.preview && a.act==='card')return
     if(a.act==='logList'){gesture={log:true,y};return}
@@ -674,11 +760,14 @@ function create(platform) {
     }
     if(a.act!=='card' && a.act!=='pickGroup')return action(a.act,a.arg)
     if(u.fast || u.panel || u.preview)return
+    u.glide=null
     const label=a.act==='pickGroup',group=label?u.layout.groups[a.arg]:u.layout?.groups.find(ids=>ids.includes(a.arg))
     u.notice=''
-    const t=gesture={start:label?group[0]:a.arg,prev:u.chosen.slice(),remove:u.chosen.includes(a.arg),x,y,label}
+    const t=gesture={start:label?group[0]:a.arg,prev:u.chosen.slice(),remove:u.chosen.includes(a.arg),x,y,label,
+      turn:u.v.game.turn,step:u.v.game.step,hits:u.hits.filter(h=>h.act==='card')}
     if(label)t.moveIds=group
     else if(t.remove && u.layout)t.moveIds=t.prev
+    if(!T.pending(u.v.game))fx.cue(t.remove?'release':'select')
     if(!group || T.pending(u.v.game))return select(a.arg)
     toggleGroup(group)
     t.groupTap=true
@@ -687,6 +776,39 @@ function create(platform) {
     },450)
     render()
   }
+  function canThrow(t){
+    const v=u.v,g=v?.game
+    return u.feel.swipe && t.remove && !t.label && t.prev.length && v.state==='playing' &&
+      !v.spectator && !g.partner && !T.pending(g) && !u.preview && !u.fast && !u.panel &&
+      !u.disconnected && !u.dealing && t.turn===v.me && g.turn===v.me && g.step===t.step &&
+      (!deadline || Date.now()<deadline) && t.prev.every(id=>g.hand.includes(id))
+  }
+  function insertion(t,x,y){
+    const drop=A.dropSlot(t.hits,x,y)
+    if(!drop || x<0 || x>screen.W || y>screen.H)return null
+    const order=u.layout.order
+    const group=u.layout.groups.find(ids=>ids.includes(order[drop.slot]) && ids.includes(order[drop.slot-1]))
+    if(group){
+      const start=order.indexOf(group[0]),right=drop.slot-start>=group.length/2
+      drop.slot=right?start+group.length:start
+      const h=t.hits.find(h=>h.arg===(right?group.at(-1):group[0]))
+      drop.x=h.x+(right?h.visible:0);drop.y=h.row
+    }
+    return drop
+  }
+  function hoverGroup(t,x,y){
+    if(!u.feel.combine || t.label || !u.drop)return null
+    const h=t.hits.find(h=>x>=h.x && x<h.x+h.visible && y>h.y+13 && y<h.y+h.h-10)
+    if(!h || t.moveIds.includes(h.arg))return null
+    const target=u.layout.groups.find(g=>g.includes(h.arg))||[h.arg]
+    if(target.some(id=>t.moveIds.includes(id)))return null
+    const region=t.hits.filter(c=>target.includes(c.arg) && c.row===h.row)
+    const left=region[0].x,right=region.at(-1).x+region.at(-1).visible
+    if(Math.abs(x-(left+right)/2)>(right-left)*.31)return null
+    const ids=t.moveIds.concat(target),type=C.identify(ids,u.v.game.level)
+    if(!type)return null
+    return {ids,target,slot:u.layout.order.indexOf(target[0]),kind:type.kind,key:target.join(',')}
+  }
   function drag(x,y) {
     const t=gesture
     if(!t)return
@@ -694,22 +816,42 @@ function create(platform) {
       const delta=t.y-y;t.y=y
       return scrollLog(delta)
     }
-    if(!t.moving && Math.hypot(x-t.x,y-t.y)<7)return
+    const dx=x-t.x,dy=y-t.y
+    if(!t.moving && Math.hypot(dx,dy)<7)return
     if(t.sort){endGesture();return}
     if(t.moveIds){
       clearTimeout(t.hold)
-      t.moving=true;u.chosen=t.moveIds.slice()
-      u.drop=A.dropSlot(u.hits,x,y)
-      if(u.drop){
-        // Snap drops to group edges so moving unrelated cards cannot split a set.
-        const group=u.layout.groups.find(ids=>ids.includes(u.layout.order[u.drop.slot]) && ids.includes(u.layout.order[u.drop.slot-1]))
-        if(group){
-          const start=u.layout.order.indexOf(group[0])
-          const right=u.drop.slot-start>=group.length/2
-          u.drop.slot=right?start+group.length:start
-          const h=u.hits.find(h=>h.act==='card' && h.arg===(right?group.at(-1):group[0]))
-          u.drop.x=h.x+(right?h.visible:0);u.drop.y=h.row
+      if(!t.moving){
+        // A label is always a handle for insertion. Never promote a horizontal
+        // rearrangement or a fresh selection into a play later in the gesture.
+        t.vertical=dy<0 && -dy>Math.abs(dx)*1.3 && canThrow(t)
+        t.moving=true
+        u.chosen=t.moveIds.slice()
+      }
+      const boundary=Math.min(...t.hits.map(h=>h.row))-63
+      const tossing=t.vertical && (t.toss || y<boundary+26 && -dy>44)
+      const d=u.dragging={x,y,dx,dy,ids:t.moveIds,boundary}
+      if(tossing){
+        t.toss=true;d.toss=true;u.drop=null;clearTimeout(t.dwell)
+        const legal=C.identify(t.prev,u.v.game.level,u.v.game.top)
+        const inside=y>=0 && x>10 && x<screen.W-10 && y<boundary && -dy>=72
+        d.armed=!!(inside && legal && canThrow(t))
+        d.reason=!legal?'牌型不符或压不住':!canThrow(t)?'当前不能出牌':!inside?'拉回取消':null
+        d.ally=!!u.v.game.top && u.v.game.top.seat%2===u.v.me%2
+        if(d.armed && !t.armed)fx.cue('ready')
+        t.armed=d.armed
+      }else{
+        u.drop=insertion(t,x,y)
+        const candidate=hoverGroup(t,x,y)
+        if(t.candidate?.key!==candidate?.key){
+          clearTimeout(t.dwell);t.candidate=candidate;t.merge=null
+          if(candidate)t.dwell=setTimeout(()=>{
+            if(gesture!==t || t.toss || !u.dragging)return
+            t.merge=candidate;u.dragging.merge=candidate;fx.cue('ready');render()
+          },320)
         }
+        d.merge=t.merge
+        if(u.drop && t.slot!==u.drop.slot){t.slot=u.drop.slot;fx.cue('slide');animate(92)}
       }
       return render()
     }
@@ -717,16 +859,37 @@ function create(platform) {
     if(!a || a.act!=='card')return
     if(t.groupTap && !t.moving && a.arg===t.start)return
     clearTimeout(t.hold);t.moving=true
-    select(a.arg)
+    if(t.over!==a.arg){
+      t.over=a.arg;u.brush=a.arg;fx.cue('slide');select(a.arg)
+    }
   }
-  function up(cancel=false){
+  function up(cancel=false,x,y){
     const t=gesture
     if(!t)return
     if(t.sort){endGesture();if(!cancel)return action('arrange');return}
     if(t.log){endGesture();return}
-    if(cancel || t.moving && t.moveIds && !u.drop)u.chosen=t.prev
-    else if(t.moving && t.moveIds)changeLayout(A.move(u.layout,t.moveIds,u.drop.slot,false,false,u.v.game.level))
-    endGesture();render()
+    if(!cancel && t.moving && t.moveIds && Number.isFinite(x) && Number.isFinite(y))drag(x,y)
+    const d=u.dragging
+    if(cancel)u.chosen=t.prev
+    else if(t.toss){
+      u.chosen=t.prev
+      if(d?.armed && canThrow(t)){
+        throwFrom={x:d.x,y:d.y-34}
+        endGesture()
+        try{return submit(t.prev.slice())}finally{throwFrom=null}
+      }
+      if(d?.reason && d.reason!=='拉回取消'){fx.cue('error');toast(d.reason)}
+    }else if(d && t.merge){
+      const {ids,slot,kind}=t.merge
+      changeLayout(A.move(u.layout,ids,slot,true,true,u.v.game.level))
+      fx.cue('group');toast('已合并锁定 · '+kind)
+    }else if(d && u.drop){
+      changeLayout(A.move(u.layout,t.moveIds,u.drop.slot,false,false,u.v.game.level))
+      fx.cue('insert')
+    }else if(d)u.chosen=t.prev
+    endGesture()
+    if(d)animate(165)
+    render()
   }
   return {u,render,down,drag,scrollLog,receive(v){
       if(v.code!==u.code)return
@@ -736,8 +899,12 @@ function create(platform) {
         render();return
       }
       if(u.mode==='cloud' && u.v && v.rev>u.v.rev)accept(v)
-    },up:()=>up(),cancel:()=>up(true),action,join,
+    },up:(x,y)=>up(false,x,y),cancel:()=>up(true),action,join,
     setScreen(ctx,H,W=390){
+      if(screen && (screen.W!==W || screen.H!==H)){
+        u.glide=null;u.positions=null
+        if(u.motion)u.motion.from=null
+      }
       if(gesture && (screen.W!==W || screen.H!==H)){
         if(gesture.prev)u.chosen=gesture.prev
         endGesture()
@@ -747,7 +914,7 @@ function create(platform) {
     court(img){u.court=img;render()},
     hide(){
       if(!visible)return
-      pausedAt=Date.now();visible=false;up(true);clearTimeout(timer);stopDrawing();u.motion=null
+      pausedAt=Date.now();visible=false;up(true);clearTimeout(timer);stopDrawing();u.motion=null;u.glide=null;fx.stop()
     },
     notify:toast,
     checking(){
@@ -765,6 +932,7 @@ function create(platform) {
     disconnected(){
       if(u.mode!=='cloud' || !u.v)return
       u.disconnected=true;u.latency=null;recovering=true
+      if(gesture?.moveIds)up(true)
       updatePrompt(Date.now());render()
       if(!remoteBusy)schedule(180)
     },
@@ -784,6 +952,6 @@ function create(platform) {
       else render()
       schedule(u.mode==='local' && u.dealing?Math.max(0,deadline-Date.now()):150)
     },
-    stop(){epoch++;visible=false;endGesture();stopDrawing();clearTimeout(timer);clearTimeout(toastTimer)}}
+    stop(){fx.close();epoch++;visible=false;endGesture();stopDrawing();clearTimeout(timer);clearTimeout(toastTimer)}}
 }
 module.exports=create

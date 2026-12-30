@@ -125,7 +125,12 @@ function makeDeck(ctx,rect,text,court){
     const color=suit===1 || suit===3?red:black
     const radius=mini?3:5
     rect(x-1,y+1,w+1,h+1,radius,'#00151166')
-    rect(x,y,w,h,radius,'#fff',sel?'#ffd34a':'#a7aaa9',sel?2.4:.8)
+    const stock=!mini && typeof ctx.createLinearGradient==='function'?ctx.createLinearGradient(x,y,x+w*.58,y+h):null
+    if(stock){
+      stock.addColorStop(0,'#fffefa');stock.addColorStop(.52,'#ffffff');stock.addColorStop(1,'#edeae4')
+      rect(x-.5,y+1.8,w,h,radius,'#bdb3a6')
+    }
+    rect(x,y,w,h,radius,stock||'#fff',sel?'#ffd34a':'#a7aaa9',sel?2.4:.8)
     ctx.save()
     ctx.transform(1,0,0,1,x,y)
     if(rank>12)joker(rank===14,w,h,mini,visible,sel)

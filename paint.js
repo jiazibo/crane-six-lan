@@ -1,4 +1,5 @@
 const C=require('./cards')
+const F=require('./feel')
 const A=require('./arrange')
 const tags=new WeakMap()
 function groupLabel(ids,level){
@@ -299,7 +300,46 @@ function paint(ui,ctx,H,image,W=390) {
     if(me===v.host)button(32,H-99,326,50,ui.starting?'正在发牌…':n===6?'六人到齐 · 开始对局':'补 '+(6-n)+' 位电脑 · 开始对局','start','gold')
     else text('等待房主开局',195,H-70,18,gold)
   }
+  function paper(id,x,y,angle,scale,selected,level,visible,grouped,lift=false){
+    ctx.save()
+    // Pivot around the visible corner so overlapped ranks stay legible.
+    const cs=Math.cos(angle)*scale,sn=Math.sin(angle)*scale
+    ctx.transform(cs,sn,-sn,cs,x+9-9*cs+8*sn,y+8-9*sn-8*cs)
+    if(lift){
+      ctx.shadowBlur=11;ctx.shadowOffsetY=6;ctx.shadowColor='#07180ea6'
+      rect(1,1,54,82,5,'#fdfaf3')
+      ctx.shadowBlur=0;ctx.shadowOffsetY=0
+    }
+    card(id,0,0,56,84,selected,level,false,visible,grouped)
+    ctx.restore()
+  }
+  function lifted(d,level){
+    const n=d.ids.length,gap=Math.min(31,(W-86)/Math.max(1,n-1))
+    const w=56+(n-1)*gap
+    const x=Math.min(W-w-10,Math.max(10,d.x-w/2)),y=Math.max(16,Math.min(H-98,d.y-80))
+    const ids=ui.layout.order.filter(c=>d.ids.includes(c))
+    ids.forEach((id,i)=>{
+      const f=n===1?0:(2*i/(n-1)-1)
+      const a=x+i*gap,b=y+f*f*4
+      paper(id,a,b,f*.072+Math.max(-.075,Math.min(.075,d.dx*.00048)),1.055,false,level,i===n-1?56:gap,false,true)
+      ui.positions[id]={x:a,y:b}
+    })
+    if(d.toss){
+      const color=d.armed?(d.ally?'#ff9773':'#8affc4'):'#ffe1a0'
+      rect(18,d.boundary-3,W-36,3,1,color)
+      const msg=d.armed?(d.ally?'松手压队友':'松手出牌')+' · '+n+' 张':d.reason
+      const noteY=d.boundary+7
+      rect(mid-111,noteY,222,32,16,'#102b28',color,1.6)
+      text(msg,mid,noteY+17,16,color,700)
+    }
+    if(d.merge){
+      const line='松手合组 · '+d.merge.kind
+      rect(mid-107,y-35,214,30,15,'#10342d','#ffe099')
+      text(line,mid,y-20,15,'#ffe099',700)
+    }
+  }
   function hand(own,base,level,readonly=false) {
+    ui.positions={}
     const layout=preview?preview.layout:ui.layout
     const groups=layout?.groups||[]
     const locked=new Set(layout?A.lockedGroups(layout):[])
@@ -320,27 +360,58 @@ function paint(ui,ctx,H,image,W=390) {
     const rows=wide || own.length<=14?[own]:[own.slice(0,split),own.slice(split)]
     rows.forEach((row,idx)=>{
       const keys=idx?index.slice(split):index.slice(0,split)
-      const gaps=keys.map((k,i)=>i>0 && k!==keys[i-1]?4:0)
+      const gaps=keys.map((k,i)=>i>0 && k!==keys[i-1]?(ui.feel?.mode==='fast'?4:7):0)
       const space=gaps.reduce((a,b)=>a+b,0)
       const gap=Math.min(width+3,(W-width-20-space)/Math.max(1,row.length-1))
       let x=(W-width-(row.length-1)*gap-space)/2
       const y=wide?base:base+idx*88
-      const strips=[]
+      const strips=[],d=readonly?null:ui.dragging
+      const fan=ui.feel?.mode==='fast' || !layout?0:(ui.feel?.mode==='full'?1.3:1)
+      const rise=fan*(rows.length>1?2.5:row.length>16?6:row.length>7?8:10)
+      const removed=row.filter(c=>d?.ids.includes(c)).length
+      const room=ui.drop?.y===y && !d?.merge?Math.min(34,Math.max(18,gap*.95)):0
+      const shrink=Math.min(gap*.67,60/Math.max(1,removed))
+      const delta=(removed*shrink-room)/Math.max(1,row.length)
+      let shift=0
+      const sweep=row.indexOf(ui.brush)
       row.forEach((c,j)=>{
         x+=gaps[j]
         const selected=(!preview || preview.tribute) && ui.chosen.includes(c),b=y-(selected?13:0)
         const visible=j===row.length-1?width:Math.min(width,gap)
-        card(c,x,b,width,84,selected,level,false,visible,keys[j]>=0)
+        const k=keys[j],slot=own.indexOf(c)
         if(!readonly){
           hit(x,b,width,84,'card',c)
           Object.assign(ui.hits[ui.hits.length-1],{row:y,visible})
         }
-        const k=keys[j]
-        if(k>=0){
-          const last=strips[strips.length-1]
-          if(last && last.k===k && last.y===b)last.w=x+visible-last.x
-          else strips.push({k,x,y:b,w:visible})
+        if(d?.ids.includes(c)){
+          shift+=delta-shrink;x+=gap;return
         }
+        const f=row.length<=1?0:j*2/(row.length-1)-1
+        const peek=sweep<0?0:Math.sign(j-sweep)*Math.min(5,j*2,(row.length-j-1)*2)
+        const spread=room && slot>=ui.drop.slot?room:0
+        let left=Math.max(5,Math.min(W-width-5,x+shift+spread+peek))
+        let top=b-rise*(1-f*f)-(ui.brush===c?5:0)
+        let angle=fan*f*(rows.length>1?.022:row.length>16?.036:row.length>7?.055:.086)
+        const prev=ui.glide?.from[c]
+        if(prev){
+          const t=ui.glide.progress,e=1-(1-t)**3
+          left=prev.x+(left-prev.x)*e
+          top=prev.y+(top-prev.y)*e-Math.sin(t*Math.PI)*Math.min(23,Math.abs(prev.x-x)*.05)
+          angle+=(prev.x-x)*.00012*(1-e)
+        }
+        // Use the animated corner as a tap target. A drag freezes the original
+        // row geometry instead so its own insertion gap cannot chase the finger.
+        if(!readonly && !d && ui.glide)Object.assign(ui.hits.at(-1),{x:left,y:top})
+        ui.positions[c]={x:left,y:top}
+        paper(c,left,top,angle,1,selected,level,visible,k>=0)
+        if(d?.merge?.target.includes(c))rect(left,top,visible,84,4,'#ffe2783d','#ffb11a',2)
+        if(k>=0 && (!ui.glide || ui.glide.progress>.85) && !d){
+          const last=strips.at(-1)
+          if(last && last.k===k && last.raised===selected){
+            last.w=left+visible-last.x;last.y=Math.min(last.y,top)
+          }else strips.push({k,x:left,y:top,w:visible,raised:selected})
+        }
+        shift+=delta
         x+=gap
       })
       for(const s of strips){
@@ -360,11 +431,12 @@ function paint(ui,ctx,H,image,W=390) {
         if(!readonly)hit(s.x,s.y-10,s.w,17,'pickGroup',s.k)
       }
     })
-    if(ui.drop){
+    if(ui.drop && !ui.dragging?.merge){
       const {x,y}=ui.drop
-      rect(x-2,y-10,4,84,2,'#ffad36','#442906')
-      rect(x-5,y-12,10,7,3,'#ffcf6b')
+      rect(x-1,y-5,2,77,1,'#ffad36','#442906')
+      rect(x-4,y-9,8,5,3,'#ffcf6b')
     }
+    if(ui.dragging && !readonly)lifted(ui.dragging,level)
   }
   function side(i){
     if(v.spectator)return {...(i%2?rival:ally),label:teams[i%2]}
@@ -538,7 +610,7 @@ function paint(ui,ctx,H,image,W=390) {
     receipt(id,x+28,y,true)
   }
   function showMyInfo(x,y){
-    if(prompt)return myLabel(x,y,tones[me%2])
+    if(prompt && !trace[me])return myLabel(x,y,tones[me%2])
     if(g.top?.seat===me){
       litFrame(x-47,y-22,94,44,jade)
       myLabel(x,y-10,jade.ink)
@@ -546,7 +618,8 @@ function paint(ui,ctx,H,image,W=390) {
       text(rank>=0?places[rank]:'我已出牌',x,y+9,13,jade.ink,700)
     }else{
       myLabel(x,y-10,tones[me%2])
-      myStatus(x,y+10)
+      if(trace[me])trail(me,x,y+10,80)
+      else myStatus(x,y+10)
     }
   }
   function tableSeat(i,x,y){
@@ -555,7 +628,8 @@ function paint(ui,ctx,H,image,W=390) {
     const fin=g.finish.indexOf(i),a=ui.motion?.seat===i?ui.motion:null
     const count=fin>=0?places[fin]:remaining(g.counts[i])
     const managed=ui.mode==='cloud' && ui.signals?.[i]===4 && v.seated[i]
-    const passed=a?.pass || g.last[i]==='过'
+    const passed=a?.pass || g.last[i]==='过' || trace[i]?.ids.length===0
+    const prior=trace[i]?.ids.length && !owner && (wide || !active && !managed)
     const bw=wide?150:66,bh=wide?48:owner?98:76,top=y-(wide?24:36)
     if(g.partner && i%2===me%2 && g.counts[i])hit(x-bw/2,top,bw,bh,'follow',i)
     if(a){
@@ -575,8 +649,9 @@ function paint(ui,ctx,H,image,W=390) {
         text(['🐼','🐶','🐱','🐻','🦊','🐰'][i],x-52,y-6,21,role.ink)
         text(role.label,x-52,y+12,12,role.ink,700)
       }else sideBadge(role,x-52,y,34,35,true)
-      nickname(i,x-3,y+1,58,30,fg)
-      if(count)text(count,statusX,y+(active||owner||passed||managed?-10:0),13,active?gold:fg,700)
+      nickname(i,x-3,y+(prior?-7:1),58,prior?23:30,fg)
+      if(prior)trail(i,x-4,y+13,active||managed?51:62)
+      if(count)text(count,statusX,y+(active||owner||passed||managed||prior?-10:0),13,active?gold:fg,700)
     }else{
       if(skin.id==='panda'){
         rect(x-28,y-33,56,19,9,role.fill)
@@ -594,8 +669,9 @@ function paint(ui,ctx,H,image,W=390) {
       text('已出牌',statusX,statusY+.5,wide?11:12,'#fffaf0',700)
     }else if(passed)text('过牌',statusX,statusY,12,muted,650)
     else if(managed && !ui.dealing)text('托管中',statusX,statusY,12,gold,650)
+    if(!wide && prior)trail(i,x,y+49,60)
     signal(i,x+bw/2-5,top+4)
-    seatReceipt(i,x,y,active || owner || passed || managed)
+    seatReceipt(i,x,y,active || owner || passed || managed || prior)
   }
   function wideBoard(online){
     const bottom=H-163
@@ -660,8 +736,33 @@ function paint(ui,ctx,H,image,W=390) {
     link('关闭',x+324,y+25,'close',gold,58)
     return {x,y}
   }
+  function feelSheet(){
+    const {x,y}=toolSheet('牌感设置',346)
+    const f=ui.feel
+    const tips=['直排 · 快速落牌','轻弧 · 自然收牌','扇形 · 加强反馈']
+    Object.entries(F.presets).forEach(([id,name],i)=>{
+      const a=x+13+i*113,b=y+48,active=id===f.mode
+      rect(a,b,107,54,10,active?skin.button:skin.panel,active?gold:skin.trim+'77',active?2:1)
+      text((active?'✓ ':'')+name,a+53,b+17,16,active?'#fff':cream,700)
+      text(tips[i],a+53,b+37,11,active?'#fff':muted)
+      hit(a,b,107,54,'feelMode',id)
+    })
+    const items=[['swipe','上滑甩牌','已选牌越线松手，拉回取消'],['combine','拖动合组','在目标牌中央停留片刻'],
+      ['sound','纸牌音效','抽牌、理牌、落桌和提醒'],['speech','人声报牌','使用设备本地普通话语音'],['haptic','触觉反馈','需设备支持震动']]
+    items.forEach(([key,label,tip],i)=>{
+      const b=y+128+42*i,on=f[key]
+      text(label,x+17,b,15,cream,650,'left')
+      text(tip,x+92,b,12,muted,500,'left')
+      rect(x+297,b-11,44,22,11,on?'#118161':'#737d83')
+      rect(x+(on?322:300),b-8,16,16,8,'#fff')
+      hit(x+12,b-19,336,38,'feelOption',key)
+      if(i<4)line(b+21,x+16,x+344)
+    })
+    text(ui.voiceMissing?'未检测到本地普通话语音，可继续使用音效':'拖动分组标签只换位  ·  设置自动保存',mid,y+327,12,muted)
+  }
   function sortingSheet(){
     const {x,y}=toolSheet('理牌偏好',338)
+    button(x+172,y+9,106,32,'牌感设置 ›','feel','plain',null,14)
     const prefs=ui.prefs
     const descriptions=['兼顾炸弹和手数','先用配牌补炸','尝试减少出牌次数','配牌单独留在手里']
     Object.entries(A.modes).forEach(([key,name],i)=>{
@@ -746,11 +847,61 @@ function paint(ui,ctx,H,image,W=390) {
     }
     return {x:[195,41,116,195,274,349][d],y:d===0?portraitBase+44:d===1||d===5?130:94}
   }
+  // Compact rank strips keep the last action attached to its seat while the
+  // winning play stays full-size in the centre.
+  const trace=g && !v.spectator && !T.pending(g) && ui.feel?.mode!=='fast' && !ui.dealing
+    ?(ui.motion?.collect||F.onTable(g)):[]
+  function traceStrip(m,x,y,w){
+    if(!m)return
+    const ids=C.sort(m.ids,g.level)
+    if(!ids.length){
+      rect(x-16,y-8,32,16,8,skin.surface,skin.trim+'88')
+      text('过',x,y,12,muted,700)
+      return
+    }
+    const short=ids.length*11>w
+    const label=short?(m.kind==='六王炸'?m.kind:m.kind.includes('炸')?C.faces[C.value(ids[0])]+'×'+ids.length:m.kind):''
+    const width=short?w:Math.min(w,ids.length*16+6)
+    if(short){
+      rect(x-width/2,y-8,width,16,5,'#fff9e8e6','#c6b89c')
+      text(label,x,y+1,12,'#334140',700)
+    }else ids.forEach((c,i)=>{
+      const rank=C.value(c),red=rank===14 || rank<13 && C.suit(c)%2
+      const step=width/ids.length,a=x+(i-(ids.length-1)/2)*step
+      rect(a-step/2+.3,y-8,step-.6,16,2.5,'#fffdf4','#c6b89c',.6)
+      text(C.faces[rank],a,y+.5,rank===8 && step<14?9.5:12,red?'#b32225':'#262c35',700)
+    })
+  }
+  function trail(i,x,y,w){
+    const m=trace[i]
+    if(!m || g.top?.seat===i)return
+    ctx.save()
+    const p=ui.motion?.collect?ui.motion.progress:0
+    ctx.globalAlpha=(1-p)*.91
+    traceStrip(m,x+(mid-x)*p,y+((wide?H*.4:H*.35)-y)*p,w)
+    ctx.restore()
+  }
+  function impact(a,p){
+    if(!a?.bomb || p<.56 || ui.feel?.mode==='fast')return
+    const r=(p-.56)/.44
+    const color=a.kind==='同花顺'?'#72ffe0':a.bomb>=6?'#ff8355':'#ffcf64'
+    const n=a.bomb===99?28:a.bomb>=6?20:12
+    ctx.save()
+    ctx.globalAlpha=Math.sin(Math.PI*r)*.9
+    ctx.strokeStyle=color;ctx.lineWidth=ui.feel?.mode==='full'?3:2
+    for(let i=0;i<n;i++){
+      const a=2*Math.PI*i/n,x=Math.cos(a)*105,y=Math.sin(a)*34
+      ctx.beginPath();ctx.moveTo(x*(.85+r*.46),y*(.8+r*.55))
+      ctx.lineTo(x*(.98+r*.46),y*(1+r*.55));ctx.stroke()
+    }
+    ctx.restore()
+  }
   function playedCards(center) {
     const {seat,kind}=g.top,ids=C.sort(g.top.ids,g.level)
     const a=ui.motion
-    const p=a && !a.pass && a.seat===seat?Math.min(1,a.progress*1.42):1
-    const from=position(seat),ease=1-(1-p)**2
+    const moving=a && !a.pass && a.seat===seat
+    const p=moving?Math.min(1,a.progress*1.25):1
+    const from=moving && a.from || position(seat),ease=1-(1-p)**2
     const arc=Math.sin(Math.PI*p)
     const x=from.x+(mid-from.x)*ease,y=from.y+(center+6-from.y)*ease-arc*17
     const role=side(seat)
@@ -761,12 +912,15 @@ function paint(ui,ctx,H,image,W=390) {
     text(kind,mid+76,center-40,13,cream,700)
     ctx.save()
     ctx.translate(x,y)
+    if(moving)impact(a,a.progress)
     ctx.rotate((from.x-mid)*.0014*(1-p))
-    const scale=.52+.48*ease+.08*arc
+    const slam=moving && a.bomb?Math.sin(Math.PI*Math.max(0,(a.progress-.62)/.38))*.08:0
+    const scale=(from===a?.from?1.28-.28*ease:.52+.48*ease)+.08*arc+slam
     ctx.scale(scale,scale)
     const gap=Math.min(37,294/Math.max(1,ids.length-1))
     ids.forEach((c,i)=>{
-      const dx=(i-(ids.length-1)/2)*gap*(.06+.94*ease)
+      const spread=kind==='顺子'||kind==='同花顺'?Math.min(1,Math.max(0,(p-i*.045)*1.25)):ease
+      const dx=(i-(ids.length-1)/2)*gap*(.06+.94*spread)
       card(c,dx-17.5,-24.5,35,49,false,g.level,true,i===ids.length-1?35:Math.min(35,gap))
     })
     ctx.restore()
@@ -807,7 +961,14 @@ function paint(ui,ctx,H,image,W=390) {
     const spacing=wide?Math.min(23,(W-60)/26):12
     const ownX=j=>mid+(j-13)*spacing
     const ownY=j=>H-52+Math.pow((j-13)/13,2)*9
-    for(let j=0;j<mine;j++)cardBack(ownX(j),ownY(j),(j-13)*.015,1.45)
+    for(let j=0;j<mine;j++){
+      if(ui.feel?.mode!=='fast' && g.hand[j]!=null && !T.pending(g)){
+        ctx.save()
+        ctx.transform(1,0,0,1,ownX(j),ownY(j));ctx.rotate((j-13)*.009)
+        card(g.hand[j],-18,-27,36,54,false,g.level,true,j===mine-1?36:spacing)
+        ctx.restore()
+      }else cardBack(ownX(j),ownY(j),(j-13)*.015,1.45)
+    }
     const swing=Math.sin(Math.PI*Math.min(1,p/cut))
     if(p<1-flight){
       cardBack(mid-22*swing,cy+3,-swing*.16,1.15)
@@ -929,6 +1090,10 @@ function paint(ui,ctx,H,image,W=390) {
     if(g.partner)return partnerHand(base)
     if(prompt)turnBanner()
     signal(me,wide?9:14,wide?H-137:base-38)
+    if(ui.dragging){
+      hand(ui.layout?ui.layout.order:g.hand,base,g.level)
+      return
+    }
     if(wide){
       wideActions(mine,pending,online)
       hand(ui.layout?ui.layout.order:g.hand,base,g.level)
@@ -1106,6 +1271,7 @@ function paint(ui,ctx,H,image,W=390) {
   else if(v.state==='finished' && !ui.motion)result()
   else if(ui.dealing)dealAnimation()
   else table()
+  if(ui.panel==='feel' && ui.layout)return feelSheet()
   if(ui.panel==='sorting' && ui.layout)return sortingSheet()
   if(ui.panel==='flowers' && ui.layout)return flowerSheet()
   if(ui.panel==='rules')panel('玩法规则',ui.rules)

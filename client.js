@@ -327,13 +327,18 @@ function point(e,act){
   game[act]((e.clientX-r.left)*scale,(e.clientY-r.top-game.u.insetTop)/game.u.yScale)
 }
 canvas.onpointerdown=e=>{
-  if(e.isPrimary===false)return
+  if(e.isPrimary===false)return game.cancel()
   try{if(canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId)}catch(_){}
   point(e,'down')
 }
-canvas.onpointermove=e=>point(e,'drag')
-canvas.onpointerup=game.up
-canvas.onpointercancel=game.cancel
+canvas.onpointermove=e=>{if(e.isPrimary!==false)point(e,'drag')}
+canvas.onpointerup=e=>{
+  if(e?.isPrimary===false)return
+  if(e && Number.isFinite(e.clientX))point(e,'up')
+  else game.up()
+}
+canvas.onpointercancel=e=>{if(e?.isPrimary!==false)game.cancel()}
+canvas.onlostpointercapture=canvas.onpointercancel
 canvas.onwheel=e=>{
   if(game.u.panel!=='log')return
   e.preventDefault()
@@ -345,7 +350,8 @@ if(!window.PointerEvent && canvas.addEventListener){
   for(const [type,act] of [['touchstart','down'],['touchmove','drag'],['touchend','up'],['touchcancel','cancel']]){
     canvas.addEventListener(type,e=>{
       if(e.cancelable)e.preventDefault()
-      if(act==='up'||act==='cancel')game[act]()
+      if(act==='up' && e.changedTouches?.length===1)point(e.changedTouches[0],act)
+      else if(act==='up'||act==='cancel'||e.touches.length>1)game.cancel()
       else if(e.touches.length===1)point(e.touches[0],act)
     },{passive:false})
   }
