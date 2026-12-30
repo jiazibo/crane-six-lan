@@ -50,8 +50,12 @@ function play(g,i,ids) {
   g.step++
   // Keep earlier views stable when local practice advances to the next turn.
   g.history=[{seat:i,ids:ids.slice(),kind:g.last[i]},...g.history]
-  if(g.finish.length===5) {
-    g.finish.push(next(g,i))
+  // Once one side is out, playing on cannot change either team's score.
+  const rest=g.finish.length>=3 && !g.hands[i].length
+    ? Array.from({length:5},(_,k)=>(i+k+1)%6).filter(j=>g.hands[j].length) : []
+  if(rest.length && rest.every(j=>j%2===rest[0]%2)) {
+    // Stable ties follow turn order. Keep unplayed cards out of the play log.
+    g.finish.push(...rest.sort((a,b)=>g.hands[a].length-g.hands[b].length))
     g.done=true
     g.turn=-1
     return

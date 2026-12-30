@@ -28,16 +28,19 @@ const scoring=[
   '差 7 分以上升 5 级。平局不升级。',
   '过 A 须本队赢分、拿头游、无人垫底。',
   '未过保留 A。平局打头游队原级。',
-  '五、六名各贡最大牌，红心级牌不进贡。',
-  '大贡给头游并先出。同大由头游选，优先队友。',
-  '另一张给二游。各还一张不超过 10 的非级牌，',
-  '没有符合条件的就还最小牌。',
-  '两位进贡者共有三个大王，免贡，头游先出。'
+  '仅剩同队时结算，余牌少者在前，同数按轮次。',
+  '通常五、六游进贡，前三同队则四至六游进贡。',
+  '各贡最大牌，红心级牌除外。按大小依次分给',
+  '前两名或前三名。并列最大由头游选，其余',
+  '同点按名次。进最大贡者先出。',
+  '各还一张 10 及以下非级牌，否则还最小牌。',
+  '进贡方共三张大王可抗贡，头游先出。'
 ]
 function create(platform) {
   const u={rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
-    starting:false,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
+    starting:false,beforeArrange:null,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
   let screen,photo,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
+  let requestId=0,failures=0,recovering=false
   let busyAction='',waitingStart=null,waitingExit=null
   let clockTimer,frame=null,deadline=0,pausedAt=0
   function stopDrawing(){
@@ -104,12 +107,12 @@ function create(platform) {
     return [u.mode,v.code,v.round,v.me,v.game.level,v.dealId||0].join('/')
   }
   function saveLayout(){
-    platform.save('arrange_'+u.mode,{key:layoutKey(u.v),layout:u.layout})
+    platform.save('arrange_'+u.mode,{key:layoutKey(u.v),layout:u.layout,beforeArrange:u.beforeArrange})
   }
   function updateLayout(v,old){
     const g=v.game
     if(!g || v.state!=='playing' || !g.hand.length || T.pending(g)){
-      u.editing=false;u.drop=null;u.layout=null;u.undo=[]
+      u.editing=false;u.drop=null;u.layout=null;u.beforeArrange=null;u.undo=[]
       return
     }
     const same=old && old.game && old.state==='playing' && u.layout && layoutKey(old)===layoutKey(v)
@@ -118,9 +121,11 @@ function create(platform) {
       const cached=prior && prior.key===layoutKey(v) && prior.layout
       const valid=cached && Array.isArray(cached.order) && g.hand.every(c=>cached.order.includes(c))
       u.layout=valid?A.reconcile(cached,g.hand,g.level):A.plain(g.hand,g.level)
+      u.beforeArrange=valid && prior.beforeArrange?A.reconcile(prior.beforeArrange,g.hand,g.level):null
       u.undo=[];u.editing=false;u.drop=null
     }else if(g.hand.length!==u.layout.order.length || g.hand.some(id=>!u.layout.order.includes(id))){
       u.layout=A.reconcile(u.layout,g.hand,g.level)
+      if(u.beforeArrange)u.beforeArrange=A.reconcile(u.beforeArrange,g.hand,g.level)
       u.undo=[];clear();u.editing=false
     }
   }
@@ -135,7 +140,17 @@ function create(platform) {
     if(!u.layout || u.fast)return
     const g=u.v.game
     switch(act){
+      case 'restore':
+        if(u.beforeArrange){
+          const snapshot=u.beforeArrange
+          u.beforeArrange=null
+          changeLayout(A.reconcile(snapshot,g.hand,g.level))
+          saveLayout()
+          toast('已恢复理牌前的顺序和分组')
+        }
+        return
       case 'arrange':{
+        if(!u.beforeArrange || !u.layout.auto)u.beforeArrange=u.layout
         const reserve=u.layout.pairedWild
         changeLayout(A.automatic(g.hand,g.level,!reserve))
         const {turns,singles,bombs}=A.summary(u.layout,g.level)
@@ -204,7 +219,11 @@ function create(platform) {
       platform.save('arrange_cloud',null)
       toast('本局已结束，不计分，可重新开局')
     }else if(old && old.host!==v.host && v.host===v.me)toast('原房主已离桌，你已成为房主')
-    if(u.mode==='cloud')schedule(v.state==='playing'?950:1650)
+    if(u.mode==='cloud'){
+      failures=0;recovering=false
+      // The server pushes every change. Poll only as a fallback or for autoplay.
+      schedule(v.state==='playing' && u.fast && v.game.turn===v.me?950:8000)
+    }
     else if(v.state==='playing'){
       const timed=v.game.turn===v.me && !u.fast
       schedule(timed || v.remaining>v.turnMs?v.remaining:u.speed?120:u.fast?240:850)
@@ -232,7 +251,7 @@ function create(platform) {
   function home(){
     stopDrawing();u.motion=null;u.dealing=null;pausedAt=0;waitingExit=null;u.intent=null
     epoch++;clearTimeout(timer);remoteBusy=false;busyAction='';waitingStart=null;u.starting=false;clear()
-    u.editing=false;u.undo=[];u.layout=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice='';render()
+    u.editing=false;u.undo=[];u.layout=null;u.beforeArrange=null;u.mode='';u.v=null;u.panel='';u.fast=false;u.notice='';render()
   }
   function leaveHome(info){
     if(info.closed)platform.save('ticket_'+info.code,null)
@@ -265,30 +284,34 @@ function create(platform) {
     return cloud(kind,request)
   }
   async function cloud(action,extra={}) {
-    if(remoteBusy) {
-      if(action!=='sync') toast('正在同步，请稍后再试')
-      return
-    }
-    const start=epoch
+    // Supersede a read, never a changing command. The wire decoder still sees
+    // every frame in order, but a late read cannot release a newer write's lock.
+    const preempt=busyAction==='sync' && ['play','seat','next'].includes(action)
+    if(remoteBusy && !preempt)return
+    const start=epoch,id=++requestId
     remoteBusy=true;busyAction=action
     try {
       const res=await platform.call(Object.assign({action,code:u.code,rev:u.v?u.v.rev:0},extra))
-      if(start!==epoch)return
+      if(start!==epoch || id!==requestId)return
       if(res.error)throw Error(res.error)
       if(res.room.left)return leaveHome(res.room)
       if(action==='join'||action==='create')platform.save('pausedRoom','')
       u.mode='cloud';u.code=res.room.code;platform.save('code',u.code)
       if(!u.v || res.room.code!==u.v.code || res.room.rev>=u.v.rev)accept(res.room)
     } catch(e) {
-      if(start!==epoch)return
+      if(start!==epoch || id!==requestId)return
       const msg=e.message||'网络异常，稍后重试'
       if(/房间已失效|找不到这个房间|未入座/.test(msg) && (!extra.code || u.code===extra.code)) {
         leaveHome({code:u.code,closed:/房间已失效|找不到这个房间/.test(msg)})
       }
-      toast(msg.length>23?'连接失败，请检查网络或重新打开邀请链接':msg)
-      if(u.v) schedule(1400)
+      if(!u.v || action!=='sync' || !e.transient)
+        toast(msg.length>23?'连接失败，请检查网络或重新打开邀请链接':msg)
+      if(u.v){
+        recovering=true
+        schedule(Math.min(6000,450*2**Math.min(failures++,4)))
+      }
     } finally {
-      if(start===epoch){
+      if(start===epoch && id===requestId){
         remoteBusy=false;busyAction=''
         if(action==='start'){u.starting=false;render()}
         if(waitingExit){
@@ -313,7 +336,7 @@ function create(platform) {
     if(!visible || !u.v) return
     const v=u.v,g=v.game
     if(u.mode==='cloud') {
-      if(v.state==='playing' && u.fast && g.turn===v.me) {
+      if(!recovering && v.state==='playing' && u.fast && g.turn===v.me) {
         const hands=g.counts.map(n=>({length:n}))
         hands[v.me]=g.hand
         cloud('play',{ids:R.bot(Object.assign({},g,{hands}))})
@@ -340,7 +363,7 @@ function create(platform) {
   function hint(g) {
     if(T.pending(g)) {
       const t=g.tribute
-      const options=t.phase==='choose'?t.offers.map(a=>a.card):T.returns(g.hand,g.level).reverse()
+      const options=t.phase==='choose'?T.choices(g).map(a=>a.card):T.returns(g.hand,g.level).reverse()
       u.chosen=[options[hintIndex++%options.length]]
     } else {
       const choices=A.hints(g.hand,g.level,g.top,u.layout)
@@ -356,7 +379,7 @@ function create(platform) {
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
     if(u.dealing && !['back','exitMenu','exitPick','exitConfirm','close','rules','score','log','logPage'].includes(act))return
-    if(['arrange','edit','done','byRank','undo','group','ungroup','pickGroup'].includes(act))return editAction(act,arg)
+    if(['arrange','restore','edit','done','byRank','undo','group','ungroup','pickGroup'].includes(act))return editAction(act,arg)
     if(u.editing && ['play','pass','hint','auto'].includes(act))return
     switch(act) {
       case 'create':if(await platform.create())return cloud('create');return
@@ -510,7 +533,13 @@ function create(platform) {
       if(!visible)return
       pausedAt=Date.now();visible=false;up(true);clearTimeout(timer);stopDrawing();u.motion=null
     },
+    reconnect(){
+      if(u.mode!=='cloud' || !u.v)return
+      recovering=true
+      if(!remoteBusy)schedule(180)
+    },
     show(){
+      if(u.mode==='cloud')recovering=true
       if(!visible && u.mode==='local' && u.v && u.v.state==='playing'){
         deadline+=Date.now()-pausedAt
         u.saved.deadline=deadline

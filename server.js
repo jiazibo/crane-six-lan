@@ -115,11 +115,18 @@ function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
     }
   }
   function attach(c){
-    clients.add(c);c.alive=true
+    clients.add(c);c.misses=0
     c.on('error',()=>c.terminate())
-    c.on('pong',()=>{c.alive=true})
-    c.on('close',()=>clients.delete(c))
+    c.on('pong',()=>{c.misses=0})
+    c.on('close',code=>{
+      clients.delete(c)
+      if(c.code && code && code!==1000 && code!==1001){
+        const reason=c.misses>=2?'心跳超时':code===4001?'连续请求超时':code===4002?'牌桌解码失败':'连接异常'
+        report('牌桌断线，'+reason+'，状态码 '+code)
+      }
+    })
     c.on('message',(raw,binary)=>{
+      c.misses=0
       let m
       try {
         if(binary){if(voiceEnabled)relay(c,raw);return}
@@ -155,8 +162,8 @@ function makeHub(report=()=>{},inviteOnly=false,voiceEnabled=false){
   }
   function ping(){
     for(const c of clients) {
-      if(!c.alive){c.terminate();continue}
-      c.alive=false;c.ping()
+      if(c.misses>=2){c.terminate();continue}
+      c.misses++;c.ping()
     }
   }
   return {attach,tick,ping,handle,get primary(){return primary},status:()=>{const r=rooms.get(primary);return {code:primary,seated:r?r.users.map(Boolean):Array(6).fill(false),count:r?r.users.filter(Boolean).length:0,state:r?r.state:'waiting'}}}

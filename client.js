@@ -7,35 +7,55 @@ save('id',uid)
 let socket,serial=0,connectPromise
 const pending=new Map()
 function offline(on){$('message').textContent='连接中断，正在重试…';$('message').hidden=!on}
+function networkError(message){
+  return Object.assign(Error(message),{transient:true})
+}
+function release(s){
+  if(s!==socket)return
+  socket=null;connectPromise=null
+  if(voice)voice.reset()
+  for(const [id,p] of pending){
+    if(p.socket!==s)continue
+    clearTimeout(p.timer);pending.delete(id)
+    p.reject(networkError('连接已断开，正在核对牌桌'))
+  }
+  if(game.u.mode==='cloud'){offline(true);game.reconnect()}
+}
 function connect(){
-  if(socket && socket.readyState===1)return Promise.resolve(socket)
+  if(socket?.readyState===1)return Promise.resolve(socket)
   if(connectPromise)return connectPromise
+  if(socket)release(socket)
+  const s=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/socket')
   connectPromise=new Promise((resolve,reject)=>{
-    const s=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/socket')
-    const timeout=setTimeout(()=>s.close(),5000)
-    s.onopen=()=>{clearTimeout(timeout);connectPromise=null;offline(false);resolve(s)}
+    const fail=()=>{
+      clearTimeout(timeout)
+      release(s)
+      reject(networkError('暂时无法连接，请检查网络'))
+    }
+    const timeout=setTimeout(()=>{fail();s.close()},12000)
+    s.onopen=()=>{
+      clearTimeout(timeout)
+      if(s!==socket)return s.close()
+      connectPromise=null;resolve(s)
+    }
     const unpack=require('./wire').unpacker()
     s.binaryType='arraybuffer'
+    s.missed=0
     s.onmessage=e=>{
       if(s!==socket)return
       if(typeof e.data!=='string'){if(voice)voice.receive(e.data);return}
-      const data=JSON.parse(e.data)
-      if(data.room){
-        try{data.room=unpack(data.room)}catch{s.close();return}
-      }
+      let data
+      try{
+        data=JSON.parse(e.data)
+        if(data.room)data.room=unpack(data.room)
+      }catch{fail();s.close(4002);return}
+      s.missed=0;offline(false)
       if(data.event==='update'){game.receive(data.room);return}
       const p=pending.get(data.id)
       if(p){clearTimeout(p.timer);pending.delete(data.id);p.resolve(data)}
     }
-    s.onclose=()=>{
-      clearTimeout(timeout)
-      if(s!==socket)return
-      if(voice)voice.reset()
-      socket=null;connectPromise=null;reject(Error('请检查网络连接'))
-      for(const [k,p] of pending){clearTimeout(p.timer);p.reject(Error('连接断开'));pending.delete(k)}
-      if(game.u.mode==='cloud')offline(true)
-    }
-    s.onerror=()=>s.close()
+    s.onclose=fail
+    s.onerror=()=>{fail();s.close()}
   })
   return connectPromise
 }
@@ -43,12 +63,21 @@ async function call(data){
   const ticket=read('ticket_'+data.code)
   const s=await connect(),id=++serial
   return new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{pending.delete(id);s.close();reject(Error('连接超时'))},5500)
-    pending.set(id,{resolve:result=>{
+    if(s!==socket || s.readyState!==1)return reject(networkError('连接已断开，请重试'))
+    const timer=setTimeout(()=>{
+      pending.delete(id)
+      reject(networkError('响应较慢，正在核对牌桌'))
+      // Never replay a move after a lost reply. Only recycle a silent socket
+      // after two sequential timeouts, not overlapping requests or a late reply.
+      if(s!==socket || id!==serial)return
+      if(++s.missed>=2){release(s);s.close(4001)}
+    },8000)
+    pending.set(id,{socket:s,resolve:result=>{
       if(result.room?.ticket)save('ticket_'+result.room.code,result.room.ticket)
       resolve(result)
     },reject,timer})
-    s.send(JSON.stringify({...data,compact:1,id,uid,ticket,name:read('nickname')||''}))
+    try{s.send(JSON.stringify({...data,compact:1,ticket,id,uid,name:read('nickname')||''}))}
+    catch{release(s);s.close()}
   })
 }
 function dialog(mode,code=''){
@@ -213,6 +242,7 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden){if(voice)voice.reset();game.hide()}
   else game.show()
 })
+window.addEventListener('online',()=>game.reconnect())
 window.addEventListener('pageshow',e=>{if(e.persisted)game.show()})
 const roomCode=new URLSearchParams(location.search).get('room')
 const inviteKey=new URLSearchParams((location.hash||'').slice(1)).get('invite')

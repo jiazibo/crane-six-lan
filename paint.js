@@ -400,6 +400,12 @@ function paint(ui,ctx,H,image,W=390) {
     rect(10,38,W-20,bottom-38,23,'#0b574c82','#adcb9547')
     rect(15,43,W-30,bottom-48,19,null,'#adcb9527')
   }
+  function arrangeButtons(x,y,h){
+    const restore=!!ui.beforeArrange,w=restore?76:wide?90:87
+    button(x,y,w,h,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,14)
+    if(restore)button(x+w+5,y,49,h,'恢复','restore','gold',null,14)
+    button(x+w+(restore?59:wide?8:7),y,w,h,'手动理牌','edit','plain',null,14)
+  }
   function wideActions(mine,pending,online){
     const y=H-156,h=37
     showMyInfo(57,y+19)
@@ -415,10 +421,9 @@ function paint(ui,ctx,H,image,W=390) {
     }
     const arrange=ui.layout && !ui.fast && g.hand.length>1
     if(arrange){
-      button(109,y,90,h,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,14)
-      button(207,y,90,h,'手动理牌','edit','plain',null,14)
+      arrangeButtons(109,y,h)
     }
-    link(ui.fast?'取消托管':'托管',arrange?334:161,y+19,'auto',ui.fast?gold:muted,arrange?60:88)
+    link(ui.fast?'取消托管':'托管',arrange?(ui.beforeArrange?351:334):161,y+19,'auto',ui.fast?gold:muted,arrange?(ui.beforeArrange?48:60):88)
     if(pending && mine && !ui.fast){
       button(W-318,y,96,h,'推荐','hint')
       button(W-212,y,197,h,g.tribute.phase==='choose'?'确认选贡':'确认还贡','play',ui.chosen.length?'gold':'off')
@@ -544,15 +549,19 @@ function paint(ui,ctx,H,image,W=390) {
     if(pending) {
       const pick=t.phase==='choose'
       const fallback=mine && !pick && !g.hand.some(c=>C.value(c)<=8 && C.value(c)!==g.level)
-      text(name(g.turn)+(pick?'选贡 · 同点优先队友':fallback?'还贡 · 请选择最小牌':'还贡 · 选 10 及以下非级牌'),mid,center-40,14,cream,650)
+      const triple=t.offers.length===3,w=triple?112:157,step=w+7
+      const choices=pick?T.choices(g):[]
+      text(name(g.turn)+(pick?(triple?'选贡 · 可选并列最大牌':'选贡 · 同点优先队友'):fallback?'还贡 · 请选择最小牌':'还贡 · 选 10 及以下非级牌'),mid,center-40,14,cream,650)
       t.offers.forEach((a,i)=>{
-        const x=mid-161+165*i, y=center-24
+        const x=mid-(step*t.offers.length-7)/2+step*i,y=center-24
+        const cx=x+(w+38)/2,selectable=choices.includes(a)
         const focus=pick?ui.chosen[0]===a.card:t.index===i
-        rect(x,y,157,53,8,focus?'#376451':'#0c3832',focus?gold:'#87b4a9')
+        rect(x,y,w,53,8,focus?'#376451':'#0c3832',focus?gold:'#87b4a9')
         card(a.card,x+5,y+2,34,48,false,g.level,true)
-        text(side(a.from).label+' · '+name(a.from),x+96,y+16,13,side(a.from).edge,650)
-        text(pick?(i===0?'优先':'可选'):'给 '+name(a.to),x+96,y+37,13,gold)
-        if(mine && pick) hit(x,y,157,53,'offer',a.card)
+        text((triple?'':side(a.from).label+' · ')+name(a.from),cx,y+16,triple?12:13,side(a.from).edge,650)
+        const label=selectable?(i===0 && !triple?'优先':'可选'):'较小'
+        text(pick?label:'给 '+name(a.to),cx,y+37,triple?11:13,pick && !selectable?muted:gold)
+        if(mine && selectable)hit(x,y,w,53,'offer',a.card)
       })
     } else if(g.top) {
       playedCards(center)
@@ -575,9 +584,8 @@ function paint(ui,ctx,H,image,W=390) {
         text(ui.drop?'松手移到金线处':ui.chosen.length?'已选 '+ui.chosen.length+' 张 · 可拖动':'点选成组，拖动换位',205,base-39,14,cream,550)
         button(289,base-57,87,34,'完成','done','gold',null,15)
       }else{
-        button(125,base-57,87,34,ui.layout.pairedWild?'留逢人配':'一键理牌','arrange','plain',null,14)
-        button(219,base-57,87,34,'手动理牌','edit','plain',null,14)
-        link('托管',348,base-39,'auto',muted,62)
+        arrangeButtons(ui.beforeArrange?116:125,base-57,34)
+        link('托管',ui.beforeArrange?352:348,base-39,'auto',muted,ui.beforeArrange?44:62)
       }
     }else{
       if(g.top?.seat===me)showMyInfo(64,base-38)
