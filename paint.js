@@ -10,13 +10,10 @@ function groupLabel(ids,level){
 }
 const T=require('./tribute')
 const S=require('./score')
-const cream='#fff3d4',gold='#f3ce86',muted='#b8d6c8',ink='#102e29',dark='#052e29'
-const tones=['#85ebd5','#ffad8b'], teams=['青队','朱队']
+const Themes=require('./themes')
+const teams=['青队','朱队']
 const names=['松风','白露','青岚','云舟','竹影','明月']
 // Team identity is relative to the viewer, regardless of the seat's team colour.
-const ally={label:'队友',fill:'#94ffe5',ink:'#003932',edge:'#72ead3',body:'#073c39'}
-const rival={label:'对手',fill:'#8a263c',ink:'#fffaf3',edge:'#ff9e99',body:'#321c2a'}
-const self={label:'自己',fill:gold,ink,edge:gold,body:'#423526'}
 const coral={start:'#ff636b',end:'#ffbd83',edge:'#ff686f',ink:'#430516',pill:'#810927'}
 const jade={start:'#4de2bb',end:'#b3ffe1',edge:'#55efc5',ink:'#003932',pill:'#005141'}
 const places=['头游','二游','三游','四游','五游','末游']
@@ -28,6 +25,9 @@ function turnPrompt(ui){
 }
 function paint(ui,ctx,H,image,W=390) {
   const wide=W>H,mid=W/2
+  const skin=Themes.get(ui.theme||'ink')
+  const {fg:cream,accent:gold,muted,tones,ally,rival}=skin
+  const self={label:'自己',fill:gold,ink:skin.surface,edge:gold,body:skin.panel}
   ui.hits=[]
   function hit(x,y,w,h,act,arg) {ui.hits.push({x,y,w,h,act,arg})}
   function rect(x,y,w,h,r,fill,border,width=1) {
@@ -46,13 +46,54 @@ function paint(ui,ctx,H,image,W=390) {
   function gradient(y,h,a,b) {
     const g=ctx.createLinearGradient(0,y,0,y+h);g.addColorStop(0,a);g.addColorStop(1,b);return g
   }
-  function line(y,x=20,x2=370,color='#bbd9b731') {rect(x,y,x2-x,1,0,color)}
+  function line(y,x=20,x2=370,color=skin.trim+'66') {rect(x,y,x2-x,1,0,color)}
+  function menuIcon(act,x,y) {
+    ctx.save();ctx.translate(x,y)
+    const green=skin.button,white='#fffaf2'
+    if(act==='create'){
+      for(const sign of [-1,1]){
+        ctx.save();ctx.translate(5*sign,0);ctx.rotate(sign*.19)
+        rect(-8,-11,16,23,3,white,'#a85c2b')
+        text(sign<0?'♠':'♥',0,1,15,sign<0?green:'#c03a28',700)
+        ctx.restore()
+      }
+    }else if(act==='join'){
+      rect(-8,-12,18,25,3,'#b16b31','#61351c')
+      rect(-5,-9,12,19,1,'#ffcf83')
+      text('➜',-6,1,19,green,700)
+    }else if(act==='practice'){
+      rect(-15,-8,30,18,8,green)
+      rect(-10,-.5,9,3,1,white);rect(-7,-3.5,3,9,1,white)
+      rect(4,0,4,4,2,'#ffcb69');rect(8,-4,4,4,2,white)
+    }else{
+      rect(-8,-6,16,8,3,'#ba8139')
+      for(const sign of [-1,1]){
+        rect(sign*6-5,-10,10,14,3,green)
+        rect(sign*7-7,-3,14,14,7,'#e6b26f',green,1.5)
+        rect(sign*7-4,0,8,8,4,green)
+        rect(sign*7-2,1,3,3,1.5,white)
+      }
+    }
+    ctx.restore()
+  }
   function button(x,y,w,h,label,act,type='plain',arg,sz=16) {
     const bright=type==='gold',red=type==='red',off=type==='off'
-    const color=bright?gradient(y,h,'#ffe7af','#e8b366'):red?'#bf472d':off?'#174840':'#134b42'
-    rect(x,y+3,w,h,12,'#001b1866')
-    rect(x,y,w,h,12,color,bright?'#ffedc1':red?'#f29965':off?'#25544d':'#8ab4a183')
-    text(label,x+w/2,y+h/2+1,sz,bright?ink:off?'#82a79c':cream,650)
+    const atHome=!ui.v && ['create','join','practice','watch'].includes(act)
+    const soft=atHome && (skin.id==='tea'||skin.id==='spring'||skin.id==='sea') && !bright
+    const color=bright?gradient(y,h,skin.primary,skin.end):red?'#b53025':off?skin.panel:soft?skin.surface:skin.button
+    const border=bright?skin.end:red?'#f29965':off?skin.trim+'55':skin.trim+'c0'
+    const r=Math.min(skin.radius,h/2)
+    if(!off)rect(x,y+2.5,w,h,r,'#13142733')
+    rect(x,y,w,h,r,color,border,atHome?1.4:1)
+    if(skin.ornament && !off)rect(x+3,y+3,w-6,h-6,r-2,null,bright?'#fff5d58a':skin.trim+'75',.8)
+    if(skin.angular && !off){
+      rect(x+2,y+5,2,h-10,1,bright?'#ffffff':skin.trim)
+      rect(x+w-4,y+5,2,h-10,1,bright?'#ffffff':skin.trim)
+    }
+    const fg=bright?skin.onPrimary:off?muted+'b8':soft?cream:'#ffffff'
+    const icon=atHome && (skin.id==='tea'||skin.id==='sea'||skin.id==='spring')
+    if(icon)menuIcon(act,x+w/2-label.length*sz/2-6,y+h/2)
+    text(label,x+w/2+(icon?18:0),y+h/2+1,sz,fg,700,'center',atHome && skin.serif)
     if(!off)hit(x,y,w,h,act,arg)
   }
   function link(label,x,y,act,color=gold,width=75) {
@@ -67,48 +108,111 @@ function paint(ui,ctx,H,image,W=390) {
   const speaking=i=>chat && ui.talking.has(i)
   function name(i) {return i===me?'我':(v&&v.seated[i]?(v.names?.[i]||names[i]):names[i])}
   function backdrop(home) {
-    rect(0,0,W,H,0,gradient(0,H,'#06312c','#041e1d'))
-    if(wide && image){
-      const w=home?W*.51:W,h=w*image.height/image.width
-      ctx.save();ctx.globalAlpha=home?1:.11
-      ctx.drawImage(image,0,home?0:(H-h)*.46,w,h)
-      ctx.restore()
-      if(home){
-        const shade=ctx.createLinearGradient(w*.77,0,w,0)
-        shade.addColorStop(0,'#06292500');shade.addColorStop(1,'#052825')
-        rect(0,0,w,H,0,shade)
-        rect(w-1,0,W-w+1,H,0,gradient(0,H,'#052825','#041e1d'))
-      }
-      return
+    rect(0,0,W,H,0,gradient(0,H,skin.surface,skin.base))
+    if(!image)return
+    ctx.save()
+    if(!home){
+      const s=Math.max(W,H)
+      ctx.globalAlpha=skin.light ? .09 : .15
+      ctx.drawImage(image,(W-s)/2,(H-s)/2,s,s)
+    }else if(wide){
+      const w=W*.56,x=skin.left?0:W-w,s=Math.max(w,H)
+      ctx.drawImage(image,x+(w-s)/2,(H-s)*.42,s,s)
+      const a=skin.left?W*.36:W*.64,b=skin.left?W*.55:W*.45
+      const shade=ctx.createLinearGradient(a,0,b,0)
+      shade.addColorStop(0,skin.base+'00');shade.addColorStop(1,skin.base)
+      rect(skin.left?a:0,0,skin.left?W-a:a,H,0,shade)
+    }else{
+      const h=H*.62,s=Math.max(W,h)
+      ctx.drawImage(image,(W-s)/2,(h-s)*.44,s,s)
+      rect(0,h*.69,W,H-h*.69,0,gradient(h*.69,h*.31,skin.base+'00',skin.base))
     }
-    if(image) {
-      const h=home?Math.min(H*1.04,760):H
-      const w=Math.max(390,h*image.width/image.height)
-      ctx.save();ctx.globalAlpha=home?1:.11
-      ctx.drawImage(image,(390-w)/2,0,w,h);ctx.restore()
-      if(home) rect(0,h*.55,390,H-h*.55,0,gradient(h*.55,h*.29,'rgba(0,32,27,0)','#031f1c'))
+    ctx.restore()
+  }
+  function themePicker(){
+    ui.hits=[]
+    const cols=wide?4:2,rows=8/cols
+    const w=wide?Math.min(W-36,782):366,h=Math.min(H-14,wide?490:690)
+    const x=mid-w/2,y=(H-h)/2,gap=wide?12:10
+    const cw=(w-gap*(cols-1))/cols,ch=(h-82-gap*(rows-1))/rows
+    rect(0,0,W,H,0,skin.base)
+    text('切换主题',x+3,y+24,22,cream,750,'left',skin.serif)
+    link('返回',x+w-32,y+24,'close',gold,62)
+    Themes.all.forEach((item,i)=>{
+      const xx=x+(i%cols)*(cw+gap),yy=y+51+Math.floor(i/cols)*(ch+gap)
+      const current=item===skin,art=ui.previews?.[i>>2],ah=ch-35
+      ctx.save()
+      rect(xx,yy,cw,ch,13,item.surface)
+      ctx.clip()
+      rect(xx,yy,cw,ah,0,item.felt)
+      if(art){
+        const side=art.width/2,sh=Math.min(side-2,(side-2)*ah/cw)
+        ctx.drawImage(art,(i%2)*side+1,((i>>1)%2)*side+(side-sh)*.42,side-2,sh,xx,yy,cw,ah)
+      }
+      if(current){
+        rect(xx+7,yy+6,44,21,10,item.button)
+        text('使用中',xx+29,yy+17,11,'#ffffff',700)
+      }
+      ctx.restore()
+      rect(xx,yy,cw,ch,13,null,current?gold:skin.trim+'85',current?3:1)
+      text(item.name,xx+12,yy+ch-17,16,item.fg,700,'left')
+      ;[item.felt,item.button,item.primary].forEach((c,j)=>rect(xx+cw-53+j*14,yy+ch-23,12,12,6,c,item.surface,1))
+      hit(xx,yy,cw,ch,'chooseTheme',item.id)
+    })
+    const live=v?.state==='playing'
+    const tip=live?(prompt||'对局进行中')+' · '+ui.seconds+' 秒  ·  切换不暂停计时':'点选即可更换，仅本机生效'
+    text(tip,mid,y+h-12,13,live?gold:muted,600)
+  }
+  function wordmark(x,y,size){
+    const color=skin.title
+    ctx.save()
+    if(skin.angular)ctx.transform(1,0,-.15,1,.15*y,0)
+    if(skin.id==='panda'){
+      ctx.shadowColor='#b98b39';ctx.shadowBlur=2;ctx.shadowOffsetY=3
+    }
+    text('六人掼蛋',x,y,size,color,850,'center',skin.serif)
+    ctx.restore()
+    const by=y-size*.79
+    text('云 鹤 牌 社',x,by,14,gold,700,'center',skin.serif)
+    for(const sign of [-1,1]){
+      const start=x+sign*58
+      line(by,start+(sign<0?-39:0),start+(sign>0?39:0),skin.trim)
+      ctx.save();ctx.translate(start,by);ctx.rotate(Math.PI/4)
+      rect(-2.5,-2.5,5,5,.5,skin.trim);ctx.restore()
     }
   }
-  function wideHome(){
-    const x=W*.745,y=H/2,left=x-149
-    text('云  鹤  牌  社',W*.24,H*.105,15,gold,700,'center',true)
-    text('六人掼蛋',W*.24+1,H*.238+2,42,ink,800,'center',true)
-    text('六人掼蛋',W*.24,H*.238,42,cream,800,'center',true)
-    text('三副牌   ◆   交叉组队   ◆   每人 27 张',x,y-123,15,gold,600)
-    const resume=ui.saved && !(ui.saved.result && ui.saved.result.cleared)
+  function home(){
+    const x=wide?W*(skin.left ? .743 : .257):mid
+    const width=wide?Math.min(382,W*.461):346
+    const left=x-width/2,gap=11,bw=(width-gap)/2
+    const y=wide?H/2:Math.min(H-160,H*.74)
+    const height=wide?Math.min(59,H*.128):51
+    const resume=ui.saved && !ui.saved.result?.cleared
+    const titleSize=wide?Math.min(62,W*.074,H*.135):46
+    const top=wide?y-height*.37:y-14
+    wordmark(x,top-titleSize*.94,titleSize)
     if(ui.online){
-      button(left,y-87,298,48,'创建房间','create','gold')
-      button(left,y-27,298,48,'加入房间','join')
-      button(left+154,y+33,144,48,'观战','watch')
-      button(left,y+33,144,48,resume?'继续练习':'单机练习','practice')
+      button(left,top,bw,height,'创建房间','create','gold',null,19)
+      button(x+gap/2,top,bw,height,'加入房间','join','plain',null,19)
+      button(left,top+height+gap,bw,height,resume?'继续练习':'单机练习','practice','plain',null,18)
+      button(x+gap/2,top+height+gap,bw,height,'观战','watch','plain',null,18)
     }else{
-      button(left,y-65,298,54,resume?'继续练习':'开始练习','practice','gold',null,19)
-      text('单机对局  ·  和五位电脑牌友一起玩',x,y+28,15,muted)
+      button(left,top,width,height,resume?'继续练习':'开始练习','practice','gold',null,19)
+      text('单机对局  ·  和五位电脑牌友一起玩',x,top+height+30,15,muted)
     }
     const links=[['玩法规则','rules'],['计分说明','score']]
     if(resume)links.push(['重新发牌','reset'])
     if(ui.code && ui.online)links.push(['返回好友房','resume'])
-    links.forEach(([title,act],i)=>link(title,x-166+332*(i+.5)/links.length,y+123,act,gold,80))
+    const ly=top+height*2+gap+26,step=width/links.length
+    links.forEach(([title,act],i)=>{
+      if(i)rect(left+step*i,ly-6,1,12,0,skin.trim)
+      link(title,left+step*(i+.5),ly,act,muted,Math.min(88,step-2))
+    })
+    const right=skin.left && wide?20:W-134
+    rect(right,15,114,34,17,skin.surface,skin.trim,1.2)
+    ;[skin.button,skin.felt,skin.end].forEach((c,j)=>rect(right+11+j*9,26,13,13,7,c,skin.surface))
+    text('切换主题',right+77,32,14,cream,650)
+    hit(right,12,114,40,'themes')
   }
   function wideLobby(){
     const n=v.seated.filter(Boolean).length,left=W*.224,right=W*.714
@@ -124,7 +228,7 @@ function paint(ui,ctx,H,image,W=390) {
       text(teams[t]+(me%2===t?' · 我方':' · 对手'),x,y-106,18,tones[t],700)
       for(let j=0;j<3;j++){
         const i=2*j+t,top=y-75+j*62
-        rect(x-87,top,174,51,10,i===me?'#24584b':'#103f39',speaking(i)?'#59ffc3':i===me?gold:'#adcdb54f',speaking(i)?3:1)
+        rect(x-87,top,174,51,10,i===me?skin.felt:skin.panel,speaking(i)?'#59ffc3':i===me?gold:skin.trim+'79',speaking(i)?3:1)
         if(!v.seated[i])hit(x-87,top,174,51,'seat',i)
         text((i+1)+'号',x-65,top+26,13,tones[t],700)
         text(v.seated[i]?name(i)+(v.host===i?' · 房主':''):'空座 · 可选',x+18,top+26,14,v.seated[i]?cream:muted)
@@ -142,7 +246,7 @@ function paint(ui,ctx,H,image,W=390) {
     else text('等待房主开始下一局',x,y+87,17,gold)
     g.finish.forEach((i,j)=>{
       const b=y-139+j*47
-      rect(r-165,b,330,41,10,i===me?'#24584b':'#103f39',i===me?gold:null)
+      rect(r-165,b,330,41,10,i===me?skin.felt:skin.panel,i===me?gold:null)
       text(places[j],r-133,b+21,14,cream,600)
       text(name(i),r-46,b+21,14,tones[i%2],700)
       text(teams[i%2]+' · '+side(i).label,r+47,b+21,13,side(i).edge,650)
@@ -152,7 +256,7 @@ function paint(ui,ctx,H,image,W=390) {
   function widePanel(title,lines){
     const w=Math.min(764,W-30),x=mid-w/2
     const rows=Math.ceil(lines.length/2),h=Math.max(210,rows*28+121),y=(H-h)/2
-    rect(x,y,w,h,20,'#0b4038','#cfac6e')
+    rect(x,y,w,h,20,skin.surface,skin.trim)
     text(title,mid,y+29,21,gold,700,'center',true)
     if(lines.length>1)rect(mid,y+52,1,h-126,0,'#9dcab641')
     lines.forEach((s,i)=>text(s,x+18+(i>=rows?w/2:0),y+65+i%rows*28,14,cream,500,'left'))
@@ -160,35 +264,11 @@ function paint(ui,ctx,H,image,W=390) {
     button(mid-184,by,174,42,ui.panel==='rules'?'计分与进贡':'玩法规则',ui.panel==='rules'?'score':'rules')
     button(mid+10,by,174,42,'知道了','close','gold')
   }
-  function home() {
-    if(wide)return wideHome()
-    const art=Math.min(H*1.04,760)
-    const y=art*.106
-    text('云  鹤  牌  社',195,y-36,13,gold,600,'center',true)
-    line(y-36,88,133,'#d6b679');line(y-36,257,302,'#d6b679')
-    text('六人掼蛋',196,y+6,46,'#132b25',850,'center',true)
-    text('六人掼蛋',195,y+4,46,cream,850,'center',true)
-    const b=H-Math.min(194,H*.288)
-    text('三副牌     ◆     交叉组队     ◆     每人 27 张',195,b-27,14,cream,550)
-    const resume=ui.saved && !(ui.saved.result && ui.saved.result.cleared)
-    if(ui.online) {
-      button(36,b,153,50,'创建房间','create','gold')
-      button(201,b,153,50,'加入房间','join')
-      button(201,b+62,153,46,'观战','watch')
-      button(36,b+62,153,46,resume?'继续练习':'单机练习','practice')
-    } else {
-      button(36,b,318,52,resume?'继续练习':'开始练习','practice','gold',null,19)
-      text('单机对局  ·  和五位电脑牌友一起玩',195,b+79,14,muted)
-    }
-    const foot=b+Math.min(138,H-b-26)
-    const links=[['玩法规则','rules'],['计分说明','score']]
-    if(resume)links.push(['重新发牌','reset'])
-    if(ui.code && ui.online)links.push(['返回好友房','resume'])
-    links.forEach(([title,act],i)=>link(title,18+354*(i+.5)/links.length,foot,act))
-  }
   function header(title) {
     link('退出',chat&&!wide?30:42,26,'exitMenu',cream,chat&&!wide?56:75)
     text(title,chat&&!wide?212:mid,26,chat&&!wide?15:17,cream,650)
+    if(v.state==='waiting')link('主题',W-98,26,'themes',gold,54)
+    else if(v.spectator)link('主题',wide?W-157:95,26,'themes',gold,wide?54:42)
     if(v.state==='finished' || (v.spectator && g))link('牌谱',W-98,26,'log',gold,54)
     link('规则',W-39,26,'rules',gold,54)
     line(51,20,W-20)
@@ -205,7 +285,7 @@ function paint(ui,ctx,H,image,W=390) {
       text(teams[t]+(me%2===t?' · 我方':' · 对手'),x+82,H*.37,18,tones[t],700)
       for(let j=0;j<3;j++){
         const i=j*2+t,y=H*.37+24+j*60
-        rect(x,y,164,48,10,'#13483f',speaking(i)?'#59ffc3':'#adcdb52e',speaking(i)?3:1)
+        rect(x,y,164,48,10,skin.panel,speaking(i)?'#59ffc3':skin.trim+'85',speaking(i)?3:1)
         if(!v.seated[i])hit(x,y,164,48,'seat',i)
         text((i+1)+'号',x+24,y+24,13,tones[t],600)
         text(v.seated[i]?name(i)+(v.host===i?' · 房主':'') : '空座 · 可选',x+98,y+24,13,v.seated[i]?cream:muted)
@@ -335,9 +415,9 @@ function paint(ui,ctx,H,image,W=390) {
   function turnBanner(){
     const urgent=ui.seconds<=10,flash=ui.turnPulse||0
     const y=wide?H-183:H-350
-    const edge=urgent?'#ff7964':'#ffdc73'
-    const fg=urgent?'#fffaf2':'#39220e'
-    const bg=urgent?gradient(y-16,32,'#ea452a','#ae1917'):gradient(y-16,32,'#fff0aa','#ffbd3c')
+    const edge=urgent?'#ff7964':skin.light?skin.accent:skin.angular?skin.trim:'#ffdc73'
+    const fg=urgent?'#fffaf2':skin.angular?skin.onPrimary:'#39220e'
+    const bg=urgent?gradient(y-16,32,'#ea452a','#ae1917'):skin.angular?gradient(y-16,32,skin.primary,skin.end):gradient(y-16,32,'#fff0aa','#ffbd3c')
     ctx.save()
     ctx.shadowColor=edge
     ctx.shadowBlur=5+flash*15
@@ -347,6 +427,10 @@ function paint(ui,ctx,H,image,W=390) {
     text(label,mid-34,y,18,fg,750)
     rect(mid+29,y-12,73,24,12,urgent?'#7f1117':'#473016')
     text(ui.seconds?ui.seconds+' 秒':'超时',mid+65,y,16,'#fff9e9',700)
+    if(skin.angular && ui.seconds){
+      const fraction=Math.min(1,ui.seconds*1000/(v.turnMs||60000))
+      rect(mid-94,y+15,188*fraction,3,1,edge)
+    }
     // Inward chevrons brighten twice. The words and time never blink out.
     ctx.save()
     ctx.lineWidth=3;ctx.strokeStyle=edge;ctx.lineJoin='round'
@@ -371,7 +455,7 @@ function paint(ui,ctx,H,image,W=390) {
     const urgent=!auto && ui.seconds<=5
     const label=auto?(self || managed?'托管中':'思考中'):ui.seconds?ui.seconds+' 秒':'超时'
     rect(x-w/2,y-h/2,w,h,h/2,urgent?'#bc3723':gold)
-    text(label,x,y,self?14:12,urgent?'#fff':ink,750)
+    text(label,x,y,self?14:12,urgent?'#fff':skin.surface,750)
     if(!auto && ui.seconds){
       const fraction=Math.min(1,ui.seconds*1000/(v.turnMs||60000))
       rect(x-w*.38,y+h/2-3,w*.76*fraction,2,1,urgent?'#ffe2bc':'#946017')
@@ -458,16 +542,24 @@ function paint(ui,ctx,H,image,W=390) {
       ctx.restore()
     }
     if(owner)litFrame(x-bw/2,top,bw,bh,palette)
-    else rect(x-bw/2,top,bw,bh,11,role.body,active?gold:role.edge+'a8',active?2.5:1.2)
+    else rect(x-bw/2,top,bw,bh,Math.min(skin.radius,16),role.body,active?gold:role.edge+'a8',active?2.5:1.2)
     if(speaking(i))rect(x-bw/2+2,top+2,bw-4,bh-4,9,null,'#59ffc3',1.5)
     const fg=owner?palette.ink:cream
     const statusX=wide?x+49:x,statusY=wide?y+(count?10:0):y+50
     if(wide){
-      sideBadge(role,x-52,y,34,35,true)
+      if(skin.id==='panda'){
+        rect(x-71,y-20,38,40,12,role.fill)
+        text(['🐼','🐶','🐱','🐻','🦊','🐰'][i],x-52,y-6,21,role.ink)
+        text(role.label,x-52,y+12,12,role.ink,700)
+      }else sideBadge(role,x-52,y,34,35,true)
       nickname(i,x-3,y+1,58,30,fg)
       if(count)text(count,statusX,y+(active||owner||passed||managed?-10:0),13,active?gold:fg,700)
     }else{
-      sideBadge(role,x,y-23,56,19)
+      if(skin.id==='panda'){
+        rect(x-28,y-33,56,19,9,role.fill)
+        text(['🐼','🐶','🐱','🐻','🦊','🐰'][i],x-16,y-23,16,role.ink)
+        text(role.label,x+9,y-23,13,role.ink,700)
+      }else sideBadge(role,x,y-23,56,19)
       nickname(i,x,y+(count || (active && ui.dealing)?3:12),58,26,fg)
       if(count)text(count,x,y+28,14,active?gold:fg,700)
     }
@@ -490,8 +582,8 @@ function paint(ui,ctx,H,image,W=390) {
     text('打 '+C.faces[g.level]+' · ♥'+C.faces[g.level]+' 配',mid,19,14,gold,650)
     text('朱队 '+C.faces[v.levels[1]],mid+87,19,14,tones[1],650)
     link('牌谱',W-104,19,'log',gold,54);link('规则',W-40,19,'rules',gold,54)
-    rect(10,38,W-20,bottom-38,23,'#0b574c82','#adcb9547')
-    rect(15,43,W-30,bottom-48,19,null,'#adcb9527')
+    rect(10,38,W-20,bottom-38,skin.angular?6:23,skin.felt+'e6',skin.trim,skin.light?2.5:1)
+    rect(15,43,W-30,bottom-48,skin.angular?4:19,null,skin.trim+'68')
   }
   function arrangeButtons(x,y,h){
     const restore=!!ui.beforeArrange,w=restore?76:wide?90:87
@@ -573,11 +665,11 @@ function paint(ui,ctx,H,image,W=390) {
     ctx.translate(x,y);ctx.rotate(angle);ctx.scale(scale,scale)
     rect(-12,-17,24,35,3,'#02191677')
     rect(-12,-18,24,34,3,'#fff2cf')
-    rect(-10.5,-16.5,21,31,2,'#86293b')
+    rect(-10.5,-16.5,21,31,2,skin.button)
     rect(-8.5,-14.5,17,27,1.5,null,'#ffc68d',.8)
     ctx.rotate(Math.PI/4)
     rect(-4.5,-4.5,9,9,1,'#f5cb89')
-    rect(-2.5,-2.5,5,5,.5,'#902b3a')
+    rect(-2.5,-2.5,5,5,.5,skin.button)
     ctx.restore()
   }
   function dealAnimation(){
@@ -592,7 +684,7 @@ function paint(ui,ctx,H,image,W=390) {
       link('退出',39,25,'exitMenu',cream,68)
       text('第 '+v.round+' 局',mid,25,16,cream,650)
       link('牌谱',308,25,'log',gold,48);link('规则',359,25,'rules',gold,48)
-      rect(12,48,366,H-154,24,'#0b574c82','#adcb9547')
+      rect(12,48,366,H-154,24,skin.felt+'e6',skin.trim)
     }
     seats()
     const spacing=wide?Math.min(23,(W-60)/26):12
@@ -616,9 +708,9 @@ function paint(ui,ctx,H,image,W=390) {
     }
     const label=p<cut?'随机切牌':name(first)+'先摸  ·  '+(v.round===1?name(g.turn)+'先出':'逆时针发牌')
     const y=wide?H-137:cy+95
-    rect(mid-118,y-21,236,42,14,'#052c29','#8db69a')
+    rect(mid-118,y-21,236,42,14,skin.surface,skin.trim)
     text(label,mid,y-4,15,cream,700)
-    rect(mid-97,y+10,194,3,1.5,'#356158')
+    rect(mid-97,y+10,194,3,1.5,skin.panel)
     if(landed)rect(mid-97,y+10,194*landed/162,3,1.5,gold)
   }
   function partnerHand(base){
@@ -649,7 +741,7 @@ function paint(ui,ctx,H,image,W=390) {
     for(let i=0;i<6;i++){
       const y=start+i*dy,h=dy-4,active=g && !g.done && !ui.dealing && g.turn===i
       const role=side(i),cards=g?.watchHands[i],rank=g?.finish.indexOf(i)
-      rect(10,y,W-20,h,9,active?'#54431d':role.body,active?gold:role.edge+'66',active?2:1)
+      rect(10,y,W-20,h,9,active?skin.panel:role.body,active?gold:role.edge+'66',active?2:1)
       const status=!g?(v.host===i?'房主':v.seated[i]?'已入座':'空座'):ui.dealing?'发牌中':
         active?'行动中 '+ui.seconds+' 秒':rank>=0?places[rank]:g.last[i]==='过'?'已过牌':g.top?.seat===i?'已出牌':cards.length+' 张'
       const label=!g && !v.seated[i]?'等待入座':name(i)
@@ -673,8 +765,8 @@ function paint(ui,ctx,H,image,W=390) {
       if(chat)text(v.code+' · 第'+v.round+'局',220,25,13,cream,650)
       else text((online?'房 '+v.code:'单机练习')+' · 第'+v.round+'局'+viewers,182,25,viewers?13:15,cream,650)
       link('牌谱',308,25,'log',gold,48);link('规则',359,25,'rules',gold,48)
-      rect(12,48,366,base-106,24,'#0b574c82','#adcb9547')
-      rect(17,53,356,base-116,20,null,'#adcb9527')
+      rect(12,48,366,base-106,24,skin.felt+'e6',skin.trim)
+      rect(17,53,356,base-116,20,null,skin.trim+'68')
       text(teams[0]+' '+C.faces[v.levels[0]],68,base-82,14,tones[0],650)
       text(teams[1]+' '+C.faces[v.levels[1]],322,base-82,14,tones[1],650)
       text('本局打 '+C.faces[g.level]+'   ·   ♥'+C.faces[g.level]+' 逢人配',195,base-82,13,gold,650)
@@ -691,7 +783,7 @@ function paint(ui,ctx,H,image,W=390) {
         const x=mid-(step*t.offers.length-7)/2+step*i,y=center-24
         const cx=x+(w+38)/2,selectable=choices.includes(a)
         const focus=pick?ui.chosen[0]===a.card:t.index===i
-        rect(x,y,w,53,8,focus?'#376451':'#0c3832',focus?gold:'#87b4a9')
+        rect(x,y,w,53,8,focus?skin.felt:skin.surface,focus?gold:skin.trim)
         card(a.card,x+5,y+2,34,48,false,g.level,true)
         text((triple?'':side(a.from).label+' · ')+name(a.from),cx,y+16,triple?12:13,side(a.from).edge,650)
         const label=selectable?(i===0 && !triple?'优先':'可选'):'较小'
@@ -763,7 +855,7 @@ function paint(ui,ctx,H,image,W=390) {
     const step=Math.min(58,(H-315)/6)
     g.finish.forEach((i,j)=>{
       const y=204+j*step
-      rect(24,y,342,step-5,8,i===me?'#236758':'#103f39')
+      rect(24,y,342,step-5,8,i===me?skin.felt:skin.panel)
       text(places[j],60,y+step/2-2,15,cream,600)
       text(name(i),144,y+step/2-2,14,tones[i%2],700)
       text(teams[i%2]+' · '+side(i).label,236,y+step/2-2,13,side(i).edge,650)
@@ -790,7 +882,7 @@ function paint(ui,ctx,H,image,W=390) {
     if(ui.logOffset>0 && ui.logOffset===count-ui.logMetrics?.rows)ui.logOffset=limit
     const offset=ui.logOffset=Math.max(0,Math.min(ui.logOffset,limit))
     ui.logMetrics={rows,step}
-    rect(x,12,w,H-24,18,'#0b4038','#cfac6e')
+    rect(x,12,w,H-24,18,skin.surface,skin.trim)
     text('本局牌谱',x+17,36,20,gold,700,'left',true)
     text('第 '+v.round+' 局  ·  '+count+' 条',x+113,36,14,cream,550,'left')
     link('关闭',right-37,36,'close',gold,62)
@@ -808,24 +900,24 @@ function paint(ui,ctx,H,image,W=390) {
     for(let i=Math.floor(offset);i<Math.min(count,Math.ceil(offset+rows));i++){
       const m=g.history[i],y=top+(i-offset+.5)*step,pass=!m.ids.length
       const role=side(m.seat)
-      if(m.seat===me)rect(x+9,y-step/2+1,w-21,step-2,6,'#1b584b')
+      if(m.seat===me)rect(x+9,y-step/2+1,w-21,step-2,6,skin.panel)
       text('#'+(g.step-i),x+30,y-10,12,i===0?gold:muted,600)
       rect(x+13,y+1,34,17,role===rival?3:8,role.fill)
       text(role.label,x+30,y+10,11,role.ink,700)
       text(name(m.seat),x+54,y-(wide || pass?0:10),13,cream,650,'left')
-      if(pass)text('过牌',cardsX,y,14,'#9ebeb3',500,'left')
+      if(pass)text('过牌',cardsX,y,14,muted,500,'left')
       else {
         text(m.kind,x+(wide?162:53),y+(wide?0:10),wide?14:12,cream,550,'left')
         logCards(m.ids,cardsX,y,right-cardsX-18)
       }
-      line(y+step/2-1,x+13,right-13,'#bbd9b720')
+      line(y+step/2-1,x+13,right-13,skin.trim+'42')
     }
     ctx.restore()
     hit(x,top,w,height,'logList')
     if(limit){
       const bar=Math.max(22,height*rows/count)
-      rect(right-8,top,3,height,2,'#042e2a')
-      rect(right-8,top+(height-bar)*offset/limit,3,bar,2,'#91c8b1')
+      rect(right-8,top,3,height,2,skin.panel)
+      rect(right-8,top+(height-bar)*offset/limit,3,bar,2,skin.trim)
     }
     const bw=(w-48)/4,buttons=[['回最新','latest'],['上一页',-1],['下一页',1],['看开局','first']]
     buttons.forEach(([label,target],i)=>{
@@ -838,7 +930,7 @@ function paint(ui,ctx,H,image,W=390) {
     ui.hits=[]
     if(wide)return widePanel(title,lines)
     const h=Math.min(H-32,143+lines.length*30),y=(H-h)/2
-    rect(18,y,354,h,20,'#0b4038','#cfac6e')
+    rect(18,y,354,h,20,skin.surface,skin.trim)
     text(title,195,y+36,22,gold,700,'center',true)
     lines.forEach((s,i)=>text(s,39,y+79+i*29,14,cream,500,'left'))
     button(43,y+h-68,146,44,ui.panel==='rules'?'计分与进贡':'玩法规则',ui.panel==='rules'?'score':'rules')
@@ -861,7 +953,7 @@ function paint(ui,ctx,H,image,W=390) {
     }
     const x=mid-179,confirming=ui.panel==='confirmExit'
     const h=confirming?218:118+options.length*54,y=(H-h)/2
-    rect(x,y,358,h,20,'#0a3c35','#d0ae72')
+    rect(x,y,358,h,20,skin.surface,skin.trim)
     if(confirming){
       const choice=options.find(row=>row[0]===ui.intent)
       if(!choice){button(x+25,y+87,308,44,'返回牌桌','close');return}
@@ -881,13 +973,15 @@ function paint(ui,ctx,H,image,W=390) {
     text(local?'单机练习':host?'房主操作':'离开牌桌',mid,y+30,21,gold,700,'center',true)
     options.forEach(([kind,label,detail],i)=>{
       const yy=y+56+i*54,danger=kind==='dismiss'||kind==='finishLocal'
-      rect(x+16,yy,326,46,10,danger?'#5e302f':'#134c43',danger?'#bb7063':'#619085')
+      rect(x+16,yy,326,46,10,danger?'#5e302f':skin.panel,danger?'#bb7063':skin.trim)
       text(label,x+30,yy+24,15,danger?'#ffcebc':cream,700,'left')
       text(detail,x+328,yy+24,13,danger?'#ffdbcb':muted,500,'right')
       hit(x+16,yy,326,46,'exitPick',kind)
     })
-    link('取消',mid,y+h-31,'close',gold,275)
+    link('切换主题',mid-78,y+h-31,'themes',gold,128)
+    link('取消',mid+78,y+h-31,'close',gold,128)
   }
+  if(ui.panel==='themes')return themePicker()
   backdrop(!v)
   if(ui.panel==='log' && g)historyPanel()
   else if(!v)home()
@@ -901,7 +995,7 @@ function paint(ui,ctx,H,image,W=390) {
   if(v && (ui.panel==='exit'||ui.panel==='confirmExit'))exitPanel()
   if(ui.notice) {
     const y=v && v.state==='playing' && !ui.panel?2:H*.42
-    rect(mid-180,y,360,wide?35:46,12,'#021915f5','#a89262')
+    rect(mid-180,y,360,wide?35:46,12,skin.surface,skin.trim)
     text(ui.notice,mid,y+(wide?18:24),14,cream,600)
   }
 }

@@ -11,6 +11,15 @@ section{position:fixed;inset:0;background:#001f1bc9;display:grid;place-items:cen
 #voiceBar svg{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #voiceBar [aria-pressed=true] .slash{display:none}
 #voiceToast{position:fixed;top:17%;max-width:95vw;padding:10px 16px;border-radius:12px;background:#021915f5;border:1px solid #a89262;z-index:3;font-size:15px;pointer-events:none}
+body{background:radial-gradient(ellipse at center,var(--panel,#fff6e9),var(--base,#f7ead4));color:var(--fg,#132831)}
+canvas{box-shadow:0 8px 45px #09132238;outline-color:var(--trim)}
+section{background:#0d1226a6}
+article{background:var(--surface);border-color:var(--trim);box-shadow:0 16px 60px #0003}
+small,a{color:var(--accent)}p,button[type=button],input::placeholder{color:var(--muted)}
+input{background:var(--base);border-color:var(--trim);color:var(--fg)}
+#startGame,button[type=submit]{color:var(--on);background:linear-gradient(var(--primary),var(--end));border-color:var(--trim);border-radius:var(--round)}
+#shareLink{color:var(--accent)!important;border-color:var(--trim)!important}
+#message,#voiceToast{color:white}
 </style></head><body><canvas aria-label="云鹤六人掼蛋牌桌"></canvas>
 <!--voice-start--><div hidden id="voiceBar" role="group" aria-label="全桌语音">
 <button id="mic" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/><path class="slash" d="M2 2l20 20"/></svg><span id="micLabel">开麦</span></button>

@@ -282,7 +282,7 @@ function fit(){
   game.setScreen(ctx,H,W)
 }
 fit()
-const img=new Image();img.onload=()=>game.image(img);img.src='/lake.jpg'
+game.appearance(require('./themes').assets(game,path=>'/'+path,()=>new Image(),document.body?.style))
 const court=new Image();court.onload=()=>game.court(court);court.src='/court.png'
 window.addEventListener('resize',fit)
 window.addEventListener('orientationchange',()=>setTimeout(fit,160))

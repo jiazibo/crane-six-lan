@@ -1,4 +1,5 @@
 const paint=require('./paint')
+const Themes=require('./themes')
 const C=require('./cards')
 const A=require('./arrange')
 const R=require('./room')
@@ -37,9 +38,9 @@ const scoring=[
   '进贡方共三张大王可抗贡，头游先出。'
 ]
 function create(platform) {
-  const u={rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
+  const u={theme:Themes.get(platform.read('theme')).id,rules,scoring,online:platform.online,code:platform.read('code')||'',saved:platform.read('local'),
     starting:false,beforeArrange:null,layout:null,editing:false,drop:null,undo:[],v:null,mode:'',hits:[],panel:'',logOffset:0,notice:'',chosen:[],fast:false,speed:false,seconds:0,motion:null,dealing:null}
-  let screen,photo,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
+  let screen,appearance,timer,toastTimer,visible=true,remoteBusy=false,epoch=0,hintIndex=0,gesture=null
   let requestId=0,failures=0,recovering=false,unconfirmed=null
   let busyAction='',waitingStart=null,waitingExit=null
   let clockTimer,frame=null,deadline=0,pausedAt=0
@@ -102,7 +103,8 @@ function create(platform) {
   }
   function render(){
     if(!screen || !visible)return
-    paint(u,screen.ctx,screen.H,photo,screen.W)
+    appearance?.(u)
+    paint(u,screen.ctx,screen.H,u.art,screen.W)
     if(platform.drawStart)platform.drawStart(u)
   }
   function toast(msg) {
@@ -438,6 +440,17 @@ function create(platform) {
   }
   async function action(act,arg) {
     const v=u.v,g=v&&v.game
+    if(u.panel==='themes'){
+      if(act==='chooseTheme'){
+        if(!Themes.all.some(t=>t.id===arg))return
+        u.theme=arg
+        platform.save('theme',arg)
+      }else if(act!=='close' && act!=='back')return
+      u.panel='';return render()
+    }
+    if(act==='themes'){
+      endGesture();u.panel='themes';u.notice='';return render()
+    }
     if(v?.spectator){
       if(act==='back'||act==='exitMenu')return stopWatching()
       if(!['rules','score','log','logPage','close'].includes(act))return
@@ -602,7 +615,7 @@ function create(platform) {
         endGesture()
       }
       screen={ctx,H,W};u.width=W;render()
-    },image(img){photo=img;render()},
+    },appearance(fn){appearance=fn;render()},
     court(img){u.court=img;render()},
     hide(){
       if(!visible)return

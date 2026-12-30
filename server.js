@@ -6,7 +6,7 @@ const {WebSocketServer}=require('./vendor/ws')
 const R=require('./room')
 const rng=()=>crypto.randomInt(0x100000000)/0x100000000
 const load=f=>fs.readFileSync(path.join(__dirname,f))
-const scripts=['cards','score','team','bot','game','tribute','room','arrange','deck','paint','controller','wire']
+const scripts=['cards','score','team','bot','game','tribute','room','arrange','deck','themes','paint','controller','wire']
 function bundle(voiceEnabled=false){
   const modules=voiceEnabled?[...scripts,'voice']:scripts
   return "const voiceEnabled="+voiceEnabled+";const factories={},loaded={};function require(id){if(!loaded[id]){const m={};factories[id](m,require);loaded[id]=m.exports}return loaded[id]}\n"+
@@ -199,6 +199,7 @@ function makeServer({voiceEnabled=process.env.TABLE_VOICE==='on'}={}){
     ['/game.js',['text/javascript; charset=utf-8',Buffer.from(bundle(voiceEnabled))]]
   ])
   if(voiceEnabled)routes.set('/capture.js',['text/javascript; charset=utf-8',load('capture.js')])
+  for(const file of require('./themes').files)routes.set('/'+file,['image/webp',load(file)])
   const server=http.createServer((req,res)=>{
     if(!voiceEnabled)res.setHeader('Permissions-Policy','microphone=()')
     res.setHeader('X-Content-Type-Options','nosniff')
