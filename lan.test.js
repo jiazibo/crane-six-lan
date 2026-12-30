@@ -94,6 +94,7 @@ test('手机网页打开扫码邀请，输入名字，5 真人加 1 电脑，点
     await game.action('start')
     await new Promise(r=>setImmediate(r))
     assert.equal(game.u.v.game.hand.length,27)
-    assert(texts.includes('电脑'))
+    assert(texts.includes('明月'))
+    assert(!texts.includes('电脑'))
   }finally{game.stop()}
 })

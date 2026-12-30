@@ -47,9 +47,11 @@ test('选贡、还贡各 60 秒，不消耗任何座位首次出牌时间',()=>{
 test('6 个视角各自的 6 个动画起点，落点在牌桌正中，过牌保留出牌人和相对阵营',()=>{
   for(let me=0;me<6;me++)for(let d=0;d<6;d++){
     const r=full(),seat=(me+d)%6
+    const nicknames=['山川','白露','云舟','明月','清风','夜雨']
     r.game.turn=seat
     R.move(r,[r.game.hands[seat][0]],100)
     const v=R.view(r,r.users[me],100)
+    v.names=nicknames
     const ui={mode:'cloud',v,seconds:120,chosen:[],motion:{seat,progress:0,pass:false}}
     const pos=[],labels=[]
     const ctx=new Proxy({translate:(...args)=>pos.push(args),fillText:s=>labels.push(s),createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]||(()=>{})})
@@ -61,13 +63,13 @@ test('6 个视角各自的 6 个动画起点，落点在牌桌正中，过牌保
     assert(labels.includes('120 秒'))
     const role=d===0?'自己':d%2?'对手':'队友'
     function checkOwner(){
-      const slot=labels.findIndex((s,i)=>s===role && labels[i+1]?.startsWith((seat+1)+'号 '))
-      assert(slot>=0 && labels[slot+2]==='单张')
+      const nick=seat===me?'我':nicknames[seat]
+      assert(labels.some((s,i)=>s===role && labels[i+1]===nick && labels[i+2]==='单张'))
     }
     checkOwner()
     assert(!labels.some(s=>/上手|当前/.test(s)))
     R.move(r,[],150)
-    ui.v=R.view(r,r.users[me],150)
+    ui.v=R.view(r,r.users[me],150);ui.v.names=nicknames
     ui.motion={seat:(seat+1)%6,progress:.4,pass:true}
     labels.length=0
     paint(ui,ctx,645)
@@ -198,11 +200,11 @@ test('六个座位横竖屏从本人起向右逆时针轮转，五家过牌后�
       const clock=labels.find(t=>t.s==='120 秒')
       assert(clock)
       if(step>0){
-        const name=labels.find(t=>t.s===(w===390?names[seat]:(seat+1)+'号 '+names[seat]))
-        const center=w===390?name.x:name.x+20
+        const name=labels.find(t=>t.s===names[seat])
+        const center=w===390?name.x:name.x+3
         const expected=w===390?[0,349,274,195,116,41]:[0,w-86,w*.768,w/2,w*.232,86]
         assert(Math.abs(center-expected[step])<0.01)
-        assert(Math.abs(clock.x-center-(w===390?0:40))<0.01)
+        assert(Math.abs(clock.x-center-(w===390?0:49))<0.01)
       }
       R.move(r,step?[]:[r.game.hands[seat][0]],100)
     }
@@ -233,5 +235,46 @@ test('余牌仅 1 至 10 张显示，超过 10 张隐藏，出完报排名，单
         assert(!labels.some(s=>/(11|27)\s*张/.test(s)))
       }
     }
+  }
+})
+
+test('横竖屏昵称按长度缩放，过牌保留整框高亮，压牌转移高亮，收墩清除',()=>{
+  for(const [w,h] of [[390,645],[708,382],[1060,382]]){
+    const r=full()
+    r.game.turn=1
+    const v=R.view(r,'me',100),g=v.game
+    v.names=['我','清风','小白兔','春暖花开','松山','']
+    v.seated[5]=false
+    const ui={mode:'cloud',v,chosen:[],seconds:120}
+    function draw(expected){
+      const frames=[],labels=[]
+      const ctx=new Proxy({
+        createLinearGradient:()=>({stops:[],addColorStop(i,color){this.stops[i]=color}}),
+        fill(){if(this.fillStyle.stops && ['#ff636b','#4de2bb'].includes(this.fillStyle.stops[0]))frames.push(this.fillStyle.stops)},
+        fillText(s,x,y,width){labels.push({s,width,size:parseFloat(this.font.split(' ')[1]),color:this.fillStyle})}
+      },{get:(o,k)=>o[k]||(()=>{})})
+      paint(ui,ctx,h,null,w)
+      assert.deepEqual(frames,expected?[expected]:[])
+      assert(!labels.some(t=>/^\d+号|电脑/.test(t.s)))
+      assert.equal(labels.filter(t=>t.s==='已出牌'||t.s==='我已出牌').length,expected?1:0)
+      const seat=s=>labels.find(t=>t.s===s && t.width===58)
+      assert.equal(seat('明月').size,w>h?29:26)
+      assert(seat('清风').size>seat('小白兔').size && seat('小白兔').size>seat('春暖花开').size)
+      return seat
+    }
+    const red=['#ff636b','#ffbd83'],green=['#4de2bb','#b3ffe1']
+    draw(null)
+    g.top={seat:1,kind:'单张',ids:[3]};g.counts[1]=10;g.turn=2
+    assert.equal(draw(red)('清风').color,'#430516')
+    g.last[2]='过';g.turn=3;ui.motion={seat:2,pass:true,progress:.4}
+    assert.equal(draw(red)('清风').color,'#430516')
+    ui.motion=null;g.top={seat:4,kind:'单张',ids:[4]};g.turn=5
+    const moved=draw(green)
+    assert.equal(moved('清风').color,'#fff3d4')
+    assert.equal(moved('松山').color,'#003932')
+    g.top={seat:0,kind:'单张',ids:[5]};g.turn=1
+    draw(green)
+    g.top=null;g.turn=0
+    draw(null)
   }
 })

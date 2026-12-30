@@ -17,6 +17,8 @@ const names=['松风','白露','青岚','云舟','竹影','明月']
 const ally={label:'队友',fill:'#94ffe5',ink:'#003932',edge:'#72ead3',body:'#073c39'}
 const rival={label:'对手',fill:'#8a263c',ink:'#fffaf3',edge:'#ff9e99',body:'#321c2a'}
 const self={label:'自己',fill:gold,ink,edge:gold,body:'#423526'}
+const coral={start:'#ff636b',end:'#ffbd83',edge:'#ff686f',ink:'#430516',pill:'#810927'}
+const jade={start:'#4de2bb',end:'#b3ffe1',edge:'#55efc5',ink:'#003932',pill:'#005141'}
 const places=['头游','二游','三游','四游','五游','末游']
 function paint(ui,ctx,H,image,W=390) {
   const wide=W>H,mid=W/2
@@ -54,7 +56,7 @@ function paint(ui,ctx,H,image,W=390) {
   const v=ui.v,g=v&&v.game,me=v?v.me:0
   const chat=!!ui.talking && ui.mode==='cloud'
   const speaking=i=>chat && ui.talking.has(i)
-  function name(i) {return i===me?'我':(v&&v.seated[i]?((v.names&&v.names[i])||'玩家'+(i+1)):names[i])}
+  function name(i) {return i===me?'我':(v&&v.seated[i]?(v.names?.[i]||names[i]):names[i])}
   function backdrop(home) {
     rect(0,0,W,H,0,gradient(0,H,'#06312c','#041e1d'))
     if(wide && image){
@@ -132,7 +134,7 @@ function paint(ui,ctx,H,image,W=390) {
       const b=y-139+j*47
       rect(r-165,b,330,41,10,i===me?'#24584b':'#103f39',i===me?gold:null)
       text(places[j],r-133,b+21,14,cream,600)
-      text(name(i)+(v.seated[i]?'':' · 电脑'),r-46,b+21,14,tones[i%2],700)
+      text(name(i),r-46,b+21,14,tones[i%2],700)
       text(teams[i%2]+' · '+side(i).label,r+47,b+21,13,side(i).edge,650)
       text('+'+S.points[j]+' 分',r+115,b+21,16,gold,600)
     })
@@ -262,8 +264,21 @@ function paint(ui,ctx,H,image,W=390) {
   function side(i){
     return i===me?self:i%2===me%2?ally:rival
   }
-  function playerName(i){
-    return (i+1)+'号 '+name(i)
+  function nickname(i,x,y,width,maxSize,color){
+    const label=name(i)
+    const size=Math.min(maxSize,width/Array.from(label).length)
+    ctx.font='800 '+size+'px -apple-system,"PingFang SC","Hiragino Sans GB","Heiti SC",sans-serif'
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=color
+    ctx.fillText(label,x,y,width)
+  }
+  function litFrame(x,y,w,h,palette){
+    const fill=ctx.createLinearGradient(x,y,x+w,y+h)
+    fill.addColorStop(0,palette.start);fill.addColorStop(1,palette.end)
+    ctx.save()
+    ctx.shadowBlur=10;ctx.shadowColor=palette.edge
+    rect(x,y,w,h,12,fill,palette.edge,2)
+    ctx.restore()
+    rect(x+1.5,y+1.5,w-3,h-3,10,null,'#fff6e4',1)
   }
   // Shield with a check, or crossed swords. Canvas paths stay legible without emoji fonts.
   function insignia(role,x,y,size){
@@ -294,8 +309,8 @@ function paint(ui,ctx,H,image,W=390) {
     const radius=role===rival?4:stack?10:h/2
     rect(x-w/2,y-h/2,w,h,radius,role.fill,role===rival?role.edge:null,1)
     if(role===self)return text(role.label,x,y,14,role.ink,700)
-    insignia(role,stack?x:x-16,stack?y-8:y,stack?17:14)
-    text(role.label,stack?x:x+8,stack?y+10:y+.5,14,role.ink,750)
+    insignia(role,stack?x:x-16,stack?y-7:y,stack?15:14)
+    text(role.label,stack?x:x+8,stack?y+8:y+.5,stack?12:14,role.ink,750)
   }
   function playButton(x,y,w,h){
     const n=ui.chosen.length
@@ -328,38 +343,50 @@ function paint(ui,ctx,H,image,W=390) {
     const count=remaining(g.hand.length)
     return teams[me%2]+(count?' · '+count:'')
   }
+  function showMyInfo(x,y){
+    if(g.top?.seat===me){
+      litFrame(x-47,y-22,94,44,jade)
+      text(myTeam(),x,y-9,13,jade.ink,700)
+      const rank=g.finish.indexOf(me)
+      text(rank>=0?places[rank]:'我已出牌',x,y+9,13,jade.ink,700)
+    }else{
+      text(myTeam(),x,y-9,13,tones[me%2],650)
+      myStatus(x,y+10)
+    }
+  }
   function tableSeat(i,x,y){
-    const role=side(i),active=g.turn===i,owner=g.top && g.top.seat===i
-    const fin=g.finish.indexOf(i),a=ui.motion && ui.motion.seat===i?ui.motion:null
+    const role=side(i),active=g.turn===i,owner=g.top?.seat===i
+    const palette=role===rival?coral:jade
+    const fin=g.finish.indexOf(i),a=ui.motion?.seat===i?ui.motion:null
     const count=fin>=0?places[fin]:remaining(g.counts[i])
-    const passed=(a && a.pass) || g.last[i]==='过'
-    const border=speaking(i)?'#59ffc3':active?gold:owner?role.edge:role.edge+'66'
-    const bw=wide?142:66,bh=wide?46:66,top=y-(wide?23:27)
+    const passed=a?.pass || g.last[i]==='过'
+    const bw=wide?150:66,bh=wide?48:owner?98:76,top=y-(wide?24:36)
     if(a){
       const d=2+5*a.progress
       ctx.save();ctx.globalAlpha=1-a.progress
       rect(x-bw/2-d,top-d,bw+2*d,bh+2*d,11+d,null,role.edge,2)
       ctx.restore()
     }
-    rect(x-bw/2,top,bw,bh,11,role.body,border,speaking(i)?3:active||owner?2:1)
+    if(owner)litFrame(x-bw/2,top,bw,bh,palette)
+    else rect(x-bw/2,top,bw,bh,11,role.body,active?gold:role.edge+'a8',active?2.5:1.2)
+    if(speaking(i))rect(x-bw/2+2,top+2,bw-4,bh-4,9,null,'#59ffc3',1.5)
+    const fg=owner?palette.ink:cream
+    const statusX=wide?x+49:x,statusY=wide?y+(count?10:0):y+50
     if(wide){
-      sideBadge(role,x-47,y,40,40,true)
-      const titleY=count || active || owner || passed ? y-9 : y
-      text(playerName(i),x-20,titleY,13,cream,700,'left')
-      if(!v.seated[i])text('电脑',x+63,titleY,11,muted,550,'right')
-      if(count)text(count,x-20,y+11,13,active?gold:cream,650,'left')
-      if(active)clockBadge(x+40,y+10,49,19)
-      else if(owner || passed)text(owner?'已出牌':'过牌',x+62,y+11,12,owner?role.edge:muted,600,'right')
+      sideBadge(role,x-52,y,34,35,true)
+      nickname(i,x-3,y+1,58,30,fg)
+      if(count)text(count,statusX,y+(active||owner||passed?-10:0),13,active?gold:fg,700)
     }else{
-      sideBadge(role,x,y-26,62,21)
-      const offset=count?0:8
-      text(name(i),x,y-5+offset,13,cream,700)
-      text((i+1)+'号',v.seated[i]?x:x-13,y+11+offset,11,muted,550)
-      if(!v.seated[i])text('电脑',x+11,y+11+offset,11,muted,550)
-      if(count)text(count,x,y+28,14,active?gold:cream,700)
-      if(active)clockBadge(x,y+52,54,21)
-      else if(owner || passed)text(owner?'已出牌':'过牌',x,y+51,12,owner?role.edge:muted,650)
+      sideBadge(role,x,y-23,56,19)
+      nickname(i,x,y+(count?3:12),58,26,fg)
+      if(count)text(count,x,y+28,14,active?gold:fg,700)
     }
+    if(active)clockBadge(statusX,statusY,wide?44:54,19)
+    else if(owner){
+      const w=wide?40:54
+      rect(statusX-w/2,statusY-8.5,w,17,7,palette.pill)
+      text('已出牌',statusX,statusY+.5,wide?11:12,'#fffaf0',700)
+    }else if(passed)text('过牌',statusX,statusY,12,muted,650)
   }
   function wideBoard(online){
     const bottom=H-163
@@ -374,8 +401,7 @@ function paint(ui,ctx,H,image,W=390) {
   }
   function wideActions(mine,pending,online){
     const y=H-156,h=37
-    text(myTeam(),57,y+10,13,tones[me%2],650)
-    myStatus(57,y+29)
+    showMyInfo(57,y+19)
     if(ui.editing){
       const grouped=ui.layout.groups.some(ids=>ids.some(id=>ui.chosen.includes(id)))
       button(109,y,80,h,'成组','group',ui.chosen.length>=2?'gold':'off',null,15)
@@ -422,7 +448,7 @@ function paint(ui,ctx,H,image,W=390) {
     const role=side(seat)
     rect(mid-111,center-54,222,28,12,role.body,role.edge,1.3)
     sideBadge(role,mid-78,center-40,60,22)
-    text(playerName(seat),mid-3,center-40,13,cream,700)
+    nickname(seat,mid-3,center-40,78,18,cream)
     rect(mid+42,center-49,1,18,0,role.edge+'99')
     text(kind,mid+76,center-40,13,cream,700)
     ctx.save()
@@ -478,7 +504,7 @@ function paint(ui,ctx,H,image,W=390) {
       playedCards(center)
     } else {
       const last=g.step && g.history.find(m=>m.ids.length)
-      text(t && !g.step ? (t.phase==='immune'?'三大王抗贡 · 头游先出':'还贡完成 · 大贡先出'):last?side(last.seat).label+'  '+playerName(last.seat)+' · 无人压牌':'◆',mid,center-30,15,gold)
+      text(t && !g.step ? (t.phase==='immune'?'三大王抗贡 · 头游先出':'还贡完成 · 大贡先出'):last?side(last.seat).label+'  '+name(last.seat)+' · 无人压牌':'◆',mid,center-30,15,gold)
       text(mine?'你先出牌':name(g.turn)+' 先出牌',mid,center+3,22,cream,700,'center',true)
     }
     if(g.done){ui.hits=[];return}
@@ -490,8 +516,7 @@ function paint(ui,ctx,H,image,W=390) {
     }
     const canArrange=ui.layout && !ui.fast && g.hand.length>1
     if(canArrange) {
-      text(myTeam(),64,base-47,13,tones[me%2],650)
-      myStatus(64,base-29)
+      showMyInfo(64,base-38)
       if(ui.editing) {
         text(ui.drop?'松手移到金线处':ui.chosen.length?'已选 '+ui.chosen.length+' 张 · 可拖动':'点选成组，拖动换位',205,base-39,14,cream,550)
         button(289,base-57,87,34,'完成','done','gold',null,15)
@@ -501,8 +526,11 @@ function paint(ui,ctx,H,image,W=390) {
         link('托管',348,base-39,'auto',muted,62)
       }
     }else{
-      text('我 · '+myTeam(),21,base-36,14,tones[me%2],650,'left')
-      myStatus(201,base-36)
+      if(g.top?.seat===me)showMyInfo(64,base-38)
+      else{
+        text('我 · '+myTeam(),21,base-36,14,tones[me%2],650,'left')
+        myStatus(201,base-36)
+      }
       link(ui.fast?'取消托管':'托管',339,base-36,'auto',ui.fast?gold:muted,75)
     }
     hand(ui.layout?ui.layout.order:g.hand,base,g.level)
@@ -536,7 +564,7 @@ function paint(ui,ctx,H,image,W=390) {
       const y=204+j*step
       rect(24,y,342,step-5,8,i===me?'#236758':'#103f39')
       text(places[j],60,y+step/2-2,15,cream,600)
-      text(name(i)+(v.seated[i]?'':' · 电脑'),144,y+step/2-2,14,tones[i%2],700)
+      text(name(i),144,y+step/2-2,14,tones[i%2],700)
       text(teams[i%2]+' · '+side(i).label,236,y+step/2-2,13,side(i).edge,650)
       text('+'+S.points[j]+' 分',319,y+step/2-2,16,gold,600)
     })
@@ -583,7 +611,7 @@ function paint(ui,ctx,H,image,W=390) {
       text('#'+(g.step-i),x+30,y-10,12,i===0?gold:muted,600)
       rect(x+13,y+1,34,17,role===rival?3:8,role.fill)
       text(role.label,x+30,y+10,11,role.ink,700)
-      text(playerName(m.seat),x+54,y-(wide || pass?0:10),13,cream,650,'left')
+      text(name(m.seat),x+54,y-(wide || pass?0:10),13,cream,650,'left')
       if(pass)text('过牌',cardsX,y,14,'#9ebeb3',500,'left')
       else {
         text(m.kind,x+(wide?162:53),y+(wide?0:10),wide?14:12,cream,550,'left')
